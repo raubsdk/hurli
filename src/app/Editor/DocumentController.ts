@@ -1,11 +1,30 @@
 import { Signal } from "@artisansdk/architect";
 import { EditorState, type Text, type TransactionSpec } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { openSearchPanel, search } from "@codemirror/search";
 import { basicSetup } from "codemirror";
 import { hurlHighlighting } from "./HurlHighlighting";
 import type { HurlParser } from "./HurlParser";
 import { invoke } from "@tauri-apps/api/core";
 import { readFile } from "@tauri-apps/plugin-fs";
+
+/** Search sits at the top, nearest the tabs and toolbar, and speaks in Hurli's sentence case. Styling lives in App.css. */
+const searchPanel = [
+  search({ top: true }),
+  EditorState.phrases.of({
+    "Find": "Find",
+    "Replace": "Replace",
+    "next": "Next",
+    "previous": "Previous",
+    "all": "Select all",
+    "match case": "Match case",
+    "regexp": "Regex",
+    "by word": "Whole word",
+    "replace": "Replace",
+    "replace all": "Replace all",
+    "close": "Close search",
+  }),
+];
 
 export class DocumentController {
   public readonly changes = new Signal({ version: 0, dirty: false });
@@ -20,11 +39,15 @@ export class DocumentController {
   protected savedSource: string;
   protected view: EditorView | null = null;
 
+  /** The file was read-only when opened. Editing and sending still work; saving is refused by Rust. */
+  public readOnly = false;
+
   public constructor(public path: string, public name: string, source: string, parser?: HurlParser) {
     this.state = EditorState.create({
       doc: source,
       extensions: [
         basicSetup,
+        searchPanel,
         parser ? hurlHighlighting(parser) : [],
         EditorState.languageData.of(() => [{ commentTokens: { line: "#" } }]),
         // Uniform CRLF uses CodeMirror's separator. Mixed endings retain literal CR
@@ -49,6 +72,13 @@ export class DocumentController {
       view.destroy();
       if (this.view === view) this.view = null;
     };
+  }
+
+  /** Focuses the editor and opens its search panel. False when the editor isn't on screen. */
+  public find(): boolean {
+    if (!this.view) return false;
+    this.view.focus();
+    return openSearchPanel(this.view);
   }
 
   public edit(spec: TransactionSpec): void {
@@ -93,20 +123,30 @@ export class DocumentController {
     this.savedSource = source;
     this.external.set(null);
     this.changes.update((value) => ({ ...value, dirty: false }));
+    this.persistence.update((value) => ({ ...value, error: null }));
   }
 
-  public async save(): Promise<void> {
-    if (this.moving || this.persistence.get().saving || !this.changes.get().dirty) return;
+  /**
+   * Saves only if the disk still holds the last loaded or saved text, unless `overwrite` is the user's explicit choice.
+   * Resolves "conflict" when the disk changed; the buffer is kept either way.
+   */
+  public async save(overwrite = false): Promise<"saved" | "skipped" | "conflict" | "failed"> {
+    if (this.moving || this.persistence.get().saving || !this.changes.get().dirty) return "skipped";
     const saved = this.state;
     const source = saved.sliceDoc();
     this.persistence.set({ saving: true, error: null });
     try {
-      await invoke("save_document", { path: this.path, source, expectedSource: this.savedSource });
+      await invoke("save_document", { path: this.path, source, expectedSource: overwrite ? null : this.savedSource });
       this.savedSource = source;
       this.original = saved.doc;
+      this.external.set(null);
       this.changes.update((value) => ({ ...value, dirty: !this.state.doc.eq(this.original) }));
+      return "saved";
     } catch (error) {
-      this.persistence.set({ saving: true, error: error instanceof Error ? error.message : String(error) });
+      const message = error instanceof Error ? error.message : String(error);
+      const conflict = message.startsWith("CONFLICT: ");
+      this.persistence.set({ saving: true, error: conflict ? message.slice(10) : message });
+      return conflict ? "conflict" : "failed";
     } finally {
       this.persistence.update((value) => ({ ...value, saving: false }));
     }

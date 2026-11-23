@@ -8,6 +8,7 @@
     "core:window:allow-destroy",
     "dialog:allow-open",
     "dialog:allow-confirm",
+    "dialog:allow-message",
     "fs:allow-read-dir",
     "fs:allow-read-file",
     "fs:allow-stat",

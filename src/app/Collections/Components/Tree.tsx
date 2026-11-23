@@ -3,14 +3,14 @@ import { useService, useSignal } from "@artisansdk/architect/react";
 import { useWorkbench } from "@artisansdk/workbench/react";
 import { Button } from "../../../components/ui/button";
 import { Collapsible, CollapsibleContent } from "../../../components/ui/collapsible";
-import { ChevronRight, FilePlus2, Folder, FolderOpen } from "lucide-react";
+import { ChevronRight, FilePlus2, Folder, FolderOpen, X } from "lucide-react";
 import { FileContextMenu } from "./FileContextMenu";
 import { DraggableFileRow } from "./DraggableFileRow";
 import { Collections, within, type Entry } from "../Collections";
 
 export function Tree() {
   const collections = useService(Collections);
-  const { root, directories, expanded, opening, error, document } = useSignal(collections.state);
+  const { root, directories, expanded, opening, error, document, recent, methods } = useSignal(collections.state);
   const workbench = useWorkbench();
   const [dragged, setDragged] = useState<{ path: string; parent: string; isDirectory: boolean } | null>(null);
   const [moving, setMoving] = useState(false);
@@ -42,6 +42,37 @@ export function Tree() {
   latestSetTarget.current = setTarget;
   const cancelDrag = useRef<(() => void) | null>(null);
   const justDragged = useRef(false);
+  const typed = useRef({ text: "", at: 0 });
+  const toastError = (error: unknown) => workbench.toast(error instanceof Error ? error.message : String(error), { variant: "negative" });
+
+  // Tree keys over the visible rows: arrows, Home/End, Right/Left to expand, collapse or reach the parent, and typeahead.
+  function navigate(event: React.KeyboardEvent<HTMLElement>) {
+    const target = event.target as HTMLElement;
+    if (!(target instanceof HTMLButtonElement) || !target.dataset.path || event.metaKey || event.ctrlKey || event.altKey) return;
+    const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button[data-path]")).filter((row) => row.offsetParent !== null);
+    const index = rows.indexOf(target);
+    const open = target.getAttribute("aria-expanded");
+    let next: HTMLButtonElement | null | undefined;
+    if (event.key === "ArrowDown") next = rows[index + 1];
+    else if (event.key === "ArrowUp") next = rows[index - 1];
+    else if (event.key === "Home") next = rows[0];
+    else if (event.key === "End") next = rows[rows.length - 1];
+    else if (event.key === "ArrowRight") {
+      if (open === "false") collections.setExpanded(target.dataset.path, true);
+      else if (open === "true") next = rows[index + 1];
+    } else if (event.key === "ArrowLeft") {
+      if (open === "true") collections.setExpanded(target.dataset.path, false);
+      else next = target.closest(".react-aria-DisclosurePanel")?.parentElement?.querySelector<HTMLButtonElement>("button[data-path]");
+    } else if (event.key.length === 1 && event.key !== " ") {
+      const now = event.timeStamp;
+      typed.current = { text: (now - typed.current.at < 700 ? typed.current.text : "") + event.key.toLowerCase(), at: now };
+      const { text } = typed.current;
+      const start = text.length === 1 ? index + 1 : index; // a fresh letter moves on to the next match
+      next = [...rows.slice(start), ...rows.slice(0, start)].find((row) => row.dataset.name?.toLowerCase().startsWith(text));
+    } else return;
+    event.preventDefault();
+    next?.focus();
+  }
 
   useEffect(() => {
     cancelDrag.current?.();
@@ -124,7 +155,7 @@ export function Tree() {
           <FileContextMenu entry={entry} disabled={moving}>
             <div className="file-tree-drop-zone file-tree-drag-source" data-drop-dir={entry.path} data-dragging={dragged?.path === entry.path || undefined}
               onPointerDownCapture={(event) => startDrag(event, entry, parent) /* capture: react-aria's Button stops pointerdown from bubbling */}>
-              <Button slot="trigger" data-tooltip={entry.name}>
+              <Button slot="trigger" data-tooltip={entry.name} data-path={entry.path} data-name={entry.name}>
                 <ChevronRight size={16} aria-hidden="true" className="file-tree-chevron" style={{ transform: isOpen ? "rotate(90deg)" : undefined }} />
                 <Folder size={16} aria-hidden="true" />
                 <span className="min-w-0 truncate">{entry.name}</span>
@@ -146,6 +177,7 @@ export function Tree() {
       <FileContextMenu key={entry.path} entry={entry} disabled={moving} startRenaming={entry.path === untitled} onRenameEnd={() => setUntitled(null)}>
         <DraggableFileRow
           entry={entry}
+          method={methods[entry.path]}
           isCurrent={document?.path === entry.path}
           isDragging={dragged?.path === entry.path}
           onPointerDown={(event) => startDrag(event, entry, parent)}
@@ -173,13 +205,34 @@ export function Tree() {
           <FilePlus2 size={16} aria-hidden="true" />
         </button>}
       </div>
-      {!root && <button type="button" className="folder-button mt-3" onClick={() => void collections.openFolder()} disabled={opening}>
+      {!root && <button type="button" className="folder-button mt-3" onClick={() => void collections.openFolder().catch(toastError)} disabled={opening}>
         <FolderOpen size={16} aria-hidden="true" />
         {opening ? "Opening…" : "Open folder"}
       </button>}
       {error && <p role="alert" className="mt-3 text-sm text-muted">{error}</p>}
+      {!root && recent.length > 0 && (
+        <section className="mt-6" aria-labelledby="recent-folders">
+          <h2 id="recent-folders" className="px-2 text-xs font-medium text-muted">Recent</h2>
+          <ul className="mt-1">
+            {recent.map((folder) => {
+              const label = folder.split(/[\\/]/).filter(Boolean).pop() || folder;
+              return (
+                <li key={folder} className="flex min-w-0 items-center">
+                  <button type="button" className="file-tree-button" data-tooltip={folder} disabled={opening} onClick={() => void collections.openFolder(folder).catch(toastError)}>
+                    <Folder size={16} aria-hidden="true" />
+                    <span className="min-w-0 truncate">{label}</span>
+                  </button>
+                  <button type="button" className="collection-action" aria-label={`Remove ${label} from Recent`} data-tooltip="Remove from Recent" onClick={() => collections.forgetRecent(folder)}>
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       {root && (
-        <nav aria-label="Collection files" className="mt-4 flex min-w-0 flex-col" data-drop-dir={root}>
+        <nav aria-label="Collection files" className="mt-4 flex min-w-0 flex-col" data-drop-dir={root} onKeyDown={navigate}>
           {entries.length ? renderChildren(root, entries) : <p className="py-4 text-muted">No Hurl files in this folder.</p>}
         </nav>
       )}

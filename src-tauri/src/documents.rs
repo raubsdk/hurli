@@ -25,9 +25,20 @@ pub fn regular_path(path: &Path) -> Result<PathBuf, String> {
     path.canonicalize().map_err(|e| e.to_string())
 }
 
+/// Resolves `path` and returns it only if it is strictly inside `root`; the root itself is refused.
+/// Both are resolved with `regular_path`, so `..` and symlinks in either path are refused before comparing.
+pub fn inside_root(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let (root, path) = (regular_path(root)?, regular_path(path)?);
+    if path == root || !path.starts_with(&root) {
+        return Err("Change files only within the open collection.".into());
+    }
+    Ok(path)
+}
+
 /// Replace an existing file only if its bytes still match the opened/saved version.
-pub fn save(path: &Path, source: &str, expected: &str) -> Result<(), String> {
-    if source.len() > 2 * 1024 * 1024 || expected.len() > 2 * 1024 * 1024 {
+/// `expected: None` is the user's explicit choice to overwrite a conflicting disk version.
+pub fn save(path: &Path, source: &str, expected: Option<&str>) -> Result<(), String> {
+    if source.len() > 2 * 1024 * 1024 || expected.is_some_and(|text| text.len() > 2 * 1024 * 1024) {
         return Err("The source exceeds the 2 MB editor limit.".into());
     }
     let metadata = fs::metadata(path).map_err(|e| e.to_string())?;
@@ -38,10 +49,11 @@ pub fn save(path: &Path, source: &str, expected: &str) -> Result<(), String> {
         );
     }
     let unchanged = || -> Result<(), String> {
+        let Some(expected) = expected else { return Ok(()) };
         if fs::metadata(path).map_err(|e| e.to_string())?.len() != expected.len() as u64
             || fs::read(path).map_err(|e| e.to_string())? != expected.as_bytes()
         {
-            return Err("The file changed on disk. Save was stopped to protect both versions. Your edits are still open.".into());
+            return Err("CONFLICT: The file changed on disk. Save was stopped to protect both versions. Your edits are still open.".into());
         }
         Ok(())
     };
@@ -69,13 +81,13 @@ pub fn save_document(
     app: tauri::AppHandle,
     path: String,
     source: String,
-    expected_source: String,
+    expected_source: Option<String>,
 ) -> Result<(), String> {
     let path = regular_path(Path::new(&path))?;
     if !app.fs_scope().is_allowed(&path) {
         return Err("Open this file's collection folder before saving it.".into());
     }
-    save(&path, &source, &expected_source)
+    save(&path, &source, expected_source.as_deref())
 }
 
 /// Create a new Hurl file within a picker-authorized folder, without overwriting.
@@ -108,7 +120,7 @@ pub fn move_document(app: tauri::AppHandle, runner: tauri::State<'_, crate::exec
     let active = runner.active.lock().map_err(|_| "Run state unavailable")?;
     if active.is_some() { return Err("Wait for the request to finish before moving files.".into()); }
     let root = regular_path(Path::new(&root))?;
-    let source = regular_path(Path::new(&path))?;
+    let source = inside_root(&root, Path::new(&path))?;
     let directory = regular_path(Path::new(&directory))?;
     let folder = source.is_dir();
     let filename = name.as_deref().unwrap_or(source.file_name().and_then(|value| value.to_str()).ok_or("Invalid filename")?);
@@ -117,7 +129,7 @@ pub fn move_document(app: tauri::AppHandle, runner: tauri::State<'_, crate::exec
         return Err(if folder { "Enter a folder name without slashes or special characters." } else { "Enter a .hurl filename without folders or special characters." }.into());
     }
     let destination = directory.join(filename);
-    if !(source.is_file() || folder) || source == root || !directory.is_dir() || !source.starts_with(&root) || !directory.starts_with(&root)
+    if !(source.is_file() || folder) || !directory.is_dir() || !directory.starts_with(&root)
         || !app.fs_scope().is_allowed(&source) || !app.fs_scope().is_allowed(&destination) {
         return Err("Move files only within an authorized collection.".into());
     }
@@ -188,9 +200,8 @@ pub fn finish_delete(pending: tauri::State<'_, DeletedFiles>, id: String) -> Res
 pub fn delete_document(app: tauri::AppHandle, pending: tauri::State<'_, DeletedFiles>, runner: tauri::State<'_, crate::execution::Runner>, root: String, path: String) -> Result<String, String> {
     let active = runner.active.lock().map_err(|_| "Run state unavailable")?;
     if active.is_some() { return Err("Wait for the request to finish before deleting files.".into()); }
-    let root = regular_path(Path::new(&root))?;
-    let path = regular_path(Path::new(&path))?;
-    if !(path.is_file() || path.is_dir()) || path == root || !path.starts_with(root) || !app.fs_scope().is_allowed(&path) {
+    let path = inside_root(Path::new(&root), Path::new(&path))?;
+    if !(path.is_file() || path.is_dir()) || !app.fs_scope().is_allowed(&path) {
         return Err("Delete files only within an authorized collection.".into());
     }
     let mut files = pending.files.lock().map_err(|_| "Delete state unavailable")?;
@@ -211,14 +222,16 @@ pub mod tests {
         let original = "\u{feff}# café 🚀\r\nGET http://localhost\r\n";
         fs::write(&path, original).unwrap();
         let edited = original.replace("GET", "HEAD");
-        save(&path, &edited, original).unwrap();
+        save(&path, &edited, Some(original)).unwrap();
         assert_eq!(fs::read(&path).unwrap(), edited.as_bytes());
         assert!(
-            save(&path, "new edit", original)
+            save(&path, "new edit", Some(original))
                 .unwrap_err()
-                .contains("changed on disk")
+                .starts_with("CONFLICT:")
         );
         assert_eq!(fs::read(&path).unwrap(), edited.as_bytes());
+        save(&path, "overwrite", None).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "overwrite");
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 
@@ -226,12 +239,12 @@ pub mod tests {
     pub fn refuses_readonly_and_missing_files() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("request.hurl");
-        assert!(save(&path, "edit", "").is_err());
+        assert!(save(&path, "edit", Some("")).is_err());
         fs::write(&path, "original").unwrap();
         let mut permissions = fs::metadata(&path).unwrap().permissions();
         permissions.set_readonly(true);
         fs::set_permissions(&path, permissions).unwrap();
-        assert!(save(&path, "edit", "original").is_err());
+        assert!(save(&path, "edit", None).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "original");
     }
 
@@ -244,6 +257,28 @@ pub mod tests {
         fs::write(&path, "original").unwrap();
         std::os::unix::fs::symlink(&path, &link).unwrap();
         assert!(regular_path(&link).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    pub fn mutations_stay_inside_the_collection() {
+        let temporary = tempfile::tempdir().unwrap();
+        let base = temporary.path().canonicalize().unwrap(); // macOS temp dirs sit behind the /var symlink
+        let root = base.join("collection");
+        let outside = base.join("outside");
+        fs::create_dir_all(root.join("api")).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(root.join("api/get.hurl"), "GET http://localhost").unwrap();
+        fs::write(outside.join("secret.hurl"), "GET http://localhost").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("escape")).unwrap();
+
+        assert_eq!(inside_root(&root, &root.join("api/get.hurl")).unwrap(), root.join("api/get.hurl"));
+        assert!(inside_root(&root, &root).is_err(), "the collection itself");
+        assert!(inside_root(&root, &outside.join("secret.hurl")).is_err(), "a sibling folder");
+        assert!(inside_root(&root, &root.join("../outside/secret.hurl")).is_err(), "parent traversal");
+        assert!(inside_root(&root, &root.join("escape/secret.hurl")).is_err(), "a symlink out of the collection");
+        assert!(inside_root(&root.join("escape"), &root.join("escape/secret.hurl")).is_err(), "a symlinked root");
+        assert!(inside_root(&base.join("collection-2"), &root.join("api/get.hurl")).is_err(), "a missing root");
     }
 
     #[test]

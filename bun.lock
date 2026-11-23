@@ -8,6 +8,7 @@
         "@artisansdk/architect": "0.7.4",
         "@artisansdk/workbench": "file:../mulligan/packages/workbench",
         "@codemirror/language": "^6.13.1",
+        "@codemirror/search": "^6.7.2",
         "@codemirror/state": "^6.7.6",
         "@codemirror/view": "^6.43.15",
         "@raubjo/tooltip": "file:../mulligan/packages/tooltip",

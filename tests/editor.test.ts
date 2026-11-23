@@ -74,3 +74,16 @@ test("save failures retain the buffer and dirty state", async () => {
   expect(document.changes.get().dirty).toBe(true);
   expect(document.snapshot()).toStartWith("HEAD");
 });
+
+test("a disk conflict keeps the buffer until the user chooses to overwrite", async () => {
+  const document = new DocumentController("request.hurl", "request.hurl", "GET http://localhost\n");
+  document.edit({ changes: { from: 0, to: 3, insert: "HEAD" } });
+  write = async () => { throw "CONFLICT: The file changed on disk."; };
+  expect(await document.save()).toBe("conflict");
+  expect(document.persistence.get().error).toBe("The file changed on disk.");
+  expect(document.changes.get().dirty).toBe(true);
+  write = async (args) => { expect(args.expectedSource).toBeNull(); };
+  expect(await document.save(true)).toBe("saved");
+  expect(document.persistence.get()).toEqual({ saving: false, error: null });
+  expect(document.changes.get().dirty).toBe(false);
+});

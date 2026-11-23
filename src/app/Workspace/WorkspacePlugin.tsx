@@ -1,4 +1,6 @@
 import { Plugin, type Workbench } from "@artisansdk/workbench";
+import { isTauri } from "@tauri-apps/api/core";
+import { Menu } from "@tauri-apps/api/menu";
 import { FolderOpen, Settings2 } from "lucide-react";
 import { CommandPalette } from "../Workbench/CommandPalette";
 import { RequestWorkspace } from "./Workspace";
@@ -6,16 +8,23 @@ import { Tree } from "../Collections/Components/Tree";
 import { HeaderActions } from "../Collections/Components/HeaderActions";
 import { Settings } from "../Preferences/Settings";
 import { Appearance, type Theme } from "../Preferences/Appearance";
+import { Collections } from "../Collections/Collections";
+import { Execution } from "../Execution/Execution";
+
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** Cmd (macOS) or Ctrl (elsewhere) + key, mapped to the command it runs. */
+const shortcuts: Record<string, string> = { o: "file.open", s: "file.save", w: "tab.close", f: "editor.find", enter: "request.send" };
 
 export class WorkspacePlugin extends Plugin {
   public readonly id = "hurli.workspace";
-   readonly required = true;
+  public readonly required = true;
 
-  public constructor(protected readonly appearance: Appearance) {
+  public constructor(protected readonly appearance: Appearance, protected readonly collections: Collections, protected readonly execution: Execution) {
     super();
   }
 
-   register(workbench: Workbench): void {
+  public register(workbench: Workbench): void {
     workbench.screen({ id: "requests", component: RequestWorkspace });
     workbench.screen({ id: "settings", component: Settings });
     workbench.tool({
@@ -54,6 +63,23 @@ export class WorkspacePlugin extends Plugin {
         if (!workbench.activeModalId) workbench.activate("settings");
       },
     });
+    const active = () => this.collections.state.get().document;
+    workbench.command({ id: "file.open", label: "Open folder…", keywords: ["collection", "directory"], run: () => void this.collections.openFolder().catch((error) => workbench.toast(error instanceof Error ? error.message : String(error), { variant: "negative" })) });
+    workbench.command({ id: "file.save", label: "Save file", run: () => { const document = active(); if (document) void this.collections.save(document); } });
+    workbench.command({ id: "tab.close", label: "Close tab", keywords: ["file"], run: () => { const document = active(); if (document) void this.collections.close(document); } });
+    workbench.command({ id: "request.send", label: "Send request", keywords: ["run", "execute"], run: () => { const document = active(); if (document) void this.execution.send(document); } });
+    workbench.command({
+      id: "editor.find",
+      label: "Find in file",
+      keywords: ["search"],
+      run: () => {
+        const document = active();
+        if (!document || document.find()) return;
+        // The editor mounts when the requests screen renders.
+        workbench.activate("requests");
+        requestAnimationFrame(() => document.find());
+      },
+    });
     workbench.command({
       id: "requests",
       label: "Show requests",
@@ -76,7 +102,47 @@ export class WorkspacePlugin extends Plugin {
     }
   }
 
-   boot(workbench: Workbench): void {
+  public boot(workbench: Workbench): () => void {
     workbench.activate("requests");
+    // Workbench hotkeys skip contenteditable targets, which would miss CodeMirror; capture before the editor or webview does.
+    const onKey = (event: KeyboardEvent) => {
+      if (!(isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey || event.isComposing) return;
+      const command = shortcuts[event.key.toLowerCase()];
+      if (!command || workbench.activeModalId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) workbench.runCommand(command);
+    };
+    window.addEventListener("keydown", onKey, true);
+    if (isTauri() && isMac) void this.installMenu(workbench).catch((error) => console.error("Hurli menu unavailable:", error));
+    return () => window.removeEventListener("keydown", onKey, true);
+  }
+
+  /**
+   * Replaces Tauri's default macOS menu, whose File > Close Window owns Cmd+W. When the page handles a shortcut,
+   * WebKit doesn't pass it on to the menu, so these accelerators fire only for clicks or unhandled keys.
+   */
+  protected async installMenu(workbench: Workbench): Promise<void> {
+    const run = (command: string) => () => workbench.runCommand(command);
+    const menu = await Menu.new({
+      items: [
+        { text: "Hurli", items: [{ item: { About: null } }, { item: "Separator" }, { item: "Services" }, { item: "Separator" }, { item: "Hide" }, { item: "HideOthers" }, { item: "ShowAll" }, { item: "Separator" }, { item: "Quit" }] },
+        { text: "File", items: [
+          { text: "Open Folder…", accelerator: "Cmd+O", action: run("file.open") },
+          { text: "Save", accelerator: "Cmd+S", action: run("file.save") },
+          { item: "Separator" },
+          { text: "Close Tab", accelerator: "Cmd+W", action: run("tab.close") },
+        ] },
+        { text: "Edit", items: [
+          { item: "Undo" }, { item: "Redo" }, { item: "Separator" }, { item: "Cut" }, { item: "Copy" }, { item: "Paste" }, { item: "SelectAll" },
+          { item: "Separator" },
+          { text: "Find…", accelerator: "Cmd+F", action: run("editor.find") },
+        ] },
+        { text: "Request", items: [{ text: "Send", accelerator: "Cmd+Enter", action: run("request.send") }] },
+        { text: "View", items: [{ text: "Commands…", accelerator: "Cmd+K", action: () => workbench.openModal("commands") }, { item: "Separator" }, { item: "Fullscreen" }] },
+        { text: "Window", items: [{ item: "Minimize" }, { item: "Maximize" }, { item: "Separator" }, { item: "BringAllToFront" }] },
+      ],
+    });
+    await menu.setAsAppMenu();
   }
 }

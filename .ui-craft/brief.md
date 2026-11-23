@@ -8,6 +8,10 @@ The shell uses a sparse toolbar, modern activity rail, persistent Collections si
 
 ## Learned constraints
 
+- 2026-11-23: Toasts are Hurli's own component: a compact row (36px minimum) that hugs its text, with the context menu's ring and shadow, Lucide icons, and 28px icon buttons. Don't reuse `.wb-icon-button` outside the activity rail; Hurli sizes it to 44px. Reason: Workbench's default toast was too tall and didn't match the UI.
+
+- 2026-11-23: Compact text fields inside panels (such as editor find/replace) show focus by darkening their own 1px border to the foreground color, not with the global 2px outline. Reason: the user found the outline ring too heavy around small inputs.
+
 - 2026-11-23: With a collection open, put Open folder in the Collections header and New file beside the collection name. Show the collection path only as the name's tooltip. Keep the full-width Open folder button for the empty state.
 
 - 2026-11-23: Use the shadcn AI Elements React Aria file-tree pattern (Disclosure folders and Button files), not the Base UI version. Keep rows left aligned with 8px padding, nested indentation, and a persistent open/closed chevron for every folder. This replaces the original React Aria Tree composition; Workbench still owns the shell.
@@ -20,7 +24,7 @@ The shell uses a sparse toolbar, modern activity rail, persistent Collections si
 
 ## Current slice
 
-Application bootstrap, native Collections folder selection and lazy file tree, CodeMirror source editing, guarded method control, Send/Cancel, and a compact response pane. Keep Collections permanent while settings replaces the main workspace. Response bodies remain text; preserve duplicate headers and show explicit empty/error states. Source changes and response previews are distinct, and running never implicitly saves an editor buffer. Cmd+S / Ctrl+S and an explicit Save button save the current file; save errors retain edits. Document tabs remain future work.
+Application bootstrap, native Collections folder selection and lazy file tree, CodeMirror source editing, guarded method control, Send/Cancel, and a compact response pane. Keep Collections permanent while settings replaces the main workspace. Response bodies remain text; preserve duplicate headers and show explicit empty/error states. Source changes and response previews are distinct, and running never implicitly saves an editor buffer. Cmd+S / Ctrl+S and an explicit Save button save the current file; save errors retain edits. Open files appear as tabs with unsaved dots. Editor find uses CodeMirror's own panel, restyled with these tokens and placed at the top.
 
 ## Acceptance
 

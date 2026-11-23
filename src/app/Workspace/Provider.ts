@@ -1,5 +1,7 @@
 import { ServiceProvider, type ContainerContract } from "@artisansdk/architect";
 import { Appearance } from "../Preferences/Appearance";
+import { Collections } from "../Collections/Collections";
+import { Execution } from "../Execution/Execution";
 import { WorkspacePlugin } from "./WorkspacePlugin";
 
 /**
@@ -7,6 +9,6 @@ import { WorkspacePlugin } from "./WorkspacePlugin";
  */
 export class Provider extends ServiceProvider {
    register(container: ContainerContract): void {
-    container.singleton(WorkspacePlugin, () => new WorkspacePlugin(container.get(Appearance)))
+    container.singleton(WorkspacePlugin, () => new WorkspacePlugin(container.get(Appearance), container.get(Collections), container.get(Execution)));
   }
 }

@@ -235,3 +235,46 @@ code, kbd { font-family: var(--font-mono); }
 .file-context-popover[data-exiting] { animation: context-menu-in 100ms ease-in reverse; overflow: hidden; }
 @keyframes context-menu-in { from { opacity: 0; transform: scale(.95); } to { opacity: 1; transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) { .file-context-popover[data-entering], .file-context-popover[data-exiting] { animation: none; } }
+.file-tree-method { margin-left: auto; padding-left: 8px; flex-shrink: 0; font-family: var(--font-mono); font-size: 10px; letter-spacing: .02em; color: var(--muted); }
+.request-tabs { display: flex; flex-shrink: 0; min-height: 36px; overflow-x: auto; border-bottom: 1px solid var(--border); background: var(--surface); scrollbar-width: none; }
+.request-tab { display: flex; align-items: center; flex-shrink: 0; max-width: 220px; border-right: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+.request-tab:hover { color: var(--foreground); }
+.request-tab[data-selected] { margin-bottom: -1px; background: var(--background); color: var(--foreground); }
+.request-tab [role="tab"] { align-self: stretch; min-width: 0; padding: 0 4px 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.request-tab [role="tab"]:focus-visible { outline-offset: -2px; }
+.request-tab-close { display: grid; place-items: center; flex-shrink: 0; width: 24px; height: 24px; margin-right: 6px; border-radius: 4px; }
+.request-tab-close:hover { background: var(--selected); }
+.request-tab-dirty { display: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+/* Unsaved: a dot in the close slot, swapped for the close icon on hover. */
+.request-tab[data-dirty] .request-tab-dirty { display: block; }
+.request-tab[data-dirty] .request-tab-x, .request-tab-close:hover .request-tab-dirty { display: none; }
+.request-tab-close:hover .request-tab-x { display: block; }
+/* CodeMirror search panel. Selectors match the specificity of CodeMirror's injected base theme so these win by source order. */
+:root { --search-match: color-mix(in oklch, var(--color-amber-300) 45%, transparent); --search-match-current: color-mix(in oklch, var(--color-amber-400) 70%, transparent); }
+:root[data-theme="dark"] { --search-match: color-mix(in oklch, var(--color-amber-400) 25%, transparent); --search-match-current: color-mix(in oklch, var(--color-amber-400) 50%, transparent); }
+.hurl-editor .cm-editor .cm-panel.cm-search { padding: 8px 44px 8px 12px; font-family: var(--font-sans); font-size: 12px; }
+.hurl-editor .cm-editor .cm-panel.cm-search :is(input, button, label) { margin: 2px 6px 2px 0; vertical-align: middle; }
+.hurl-editor .cm-editor .cm-panel.cm-search .cm-textfield { width: 220px; height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--background); color: var(--foreground); font-family: var(--font-mono); font-size: 12px; }
+.hurl-editor .cm-editor .cm-panel.cm-search .cm-textfield::placeholder { color: var(--muted); }
+/* Focused fields darken their own border instead of taking the global outline. */
+.hurl-editor .cm-editor .cm-panel.cm-search .cm-textfield:focus-visible { border-color: var(--foreground); outline: none; }
+.hurl-editor .cm-editor .cm-panel.cm-search .cm-button { height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); background-image: none; color: var(--foreground); font-size: 12px; transition: background-color 120ms; }
+.hurl-editor .cm-editor .cm-panel.cm-search .cm-button:hover { background: var(--selected); }
+.hurl-editor .cm-editor .cm-panel.cm-search .cm-button:active { background-image: none; }
+.hurl-editor .cm-editor .cm-panel.cm-search label { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding-left: 4px; color: var(--muted); font-size: 12px; cursor: pointer; }
+.hurl-editor .cm-editor .cm-panel.cm-search label:has(:checked), .hurl-editor .cm-editor .cm-panel.cm-search label:hover { color: var(--foreground); }
+.hurl-editor .cm-editor .cm-panel.cm-search input[type="checkbox"] { margin: 0; accent-color: var(--foreground); }
+.hurl-editor .cm-editor .cm-panel.cm-search [name="close"] { top: 8px; right: 8px; display: grid; place-items: center; width: 28px; height: 28px; margin: 0; border-radius: 6px; color: var(--muted); font-size: 18px; line-height: 1; transition: background-color 120ms, color 120ms; }
+.hurl-editor .cm-editor .cm-panel.cm-search [name="close"]:hover { background: var(--selected); color: var(--foreground); }
+.hurl-editor .cm-editor .cm-searchMatch { background: var(--search-match); border-radius: 2px; }
+.hurl-editor .cm-editor .cm-searchMatch-selected { background: var(--search-match-current); box-shadow: 0 0 0 1px var(--foreground); }
+@media (prefers-reduced-motion: reduce) { .hurl-editor .cm-editor .cm-panel.cm-search :is(.cm-button, [name="close"]) { transition: none; } }
+/* Toasts: one compact row that hugs its text at the right edge, same ring and shadow as the context menu. */
+.hurli-toast { display: flex; align-items: center; gap: 8px; width: max-content; max-width: 100%; min-height: 36px; margin-left: auto; padding: 4px 4px 4px 12px; border-radius: 8px; background: var(--background); color: var(--foreground); font-size: 13px; line-height: 20px; box-shadow: 0 0 0 1px color-mix(in oklch, var(--foreground) 10%, transparent), 0 4px 6px -1px #0000001a, 0 2px 4px -2px #0000001a; }
+.hurli-toast > svg { flex-shrink: 0; color: var(--muted); }
+.hurli-toast[data-variant="negative"] > svg { color: var(--destructive); }
+.hurli-toast-message { min-width: 0; padding-block: 4px; text-wrap: pretty; }
+.hurli-toast-action { flex-shrink: 0; height: 28px; padding: 0 8px; border-radius: 6px; font-weight: 500; }
+.hurli-toast-action:hover, .hurli-toast-dismiss:hover { background: var(--selected); }
+.hurli-toast-dismiss { display: grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; border-radius: 6px; color: var(--muted); }
+.hurli-toast-dismiss:hover { color: var(--foreground); }
