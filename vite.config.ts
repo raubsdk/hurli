@@ -8,6 +8,16 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [react(), tailwindcss()],
+  resolve: {
+    // Local Workbench brings nested dependencies; hooks, proxies, and panels must share their runtimes.
+    dedupe: [
+      "react",
+      "react-dom",
+      "@artisansdk/architect",
+      "valtio",
+      "react-resizable-panels",
+    ],
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

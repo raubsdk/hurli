@@ -1,0 +1,101 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Menu, MenuItem, Popover } from "react-aria-components";
+import { useService, useSignal } from "@artisansdk/architect/react";
+import { useWorkbench } from "@artisansdk/workbench/react";
+import { Copy, FileCode2, Folder, Play, Pencil, Trash2 } from "lucide-react";
+import { Collections, within, type Entry } from "../Collections";
+import { Execution } from "../../Execution/Execution";
+import { RenameField } from "./RenameField";
+
+export function FileContextMenu({ entry, children, disabled, startRenaming = false, onRenameEnd }: { entry: Entry; children: ReactNode; disabled: boolean; startRenaming?: boolean; onRenameEnd?: () => void }) {
+  const collections = useService(Collections);
+  const execution = useService(Execution);
+  const { active } = useSignal(execution.state);
+  const workbench = useWorkbench();
+  const anchor = useRef<HTMLSpanElement>(null);
+  const row = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  useEffect(() => { if (startRenaming) setRenaming(true); }, [startRenaming]);
+  const close = () => { setRenaming(false); onRenameEnd?.(); row.current?.querySelector<HTMLButtonElement>("button")?.focus(); };
+  const open = async (run: boolean) => {
+    workbench.activate("requests");
+    await collections.openFile(entry);
+    const document = collections.state.get().document;
+    if (run && document?.path === entry.path) await execution.send(document);
+  };
+  const remove = async () => {
+    try {
+      const deletion = await collections.delete(entry.path);
+      let settled = false;
+      let undoing = false;
+      const forgetResult = () => execution.state.update((state) => ({ ...state, results: Object.fromEntries(Object.entries(state.results).filter(([file]) => !within(file, entry.path))) }));
+      const undo = async () => {
+        if (settled || undoing) return;
+        undoing = true;
+        clearTimeout(timer);
+        try {
+          await deletion.undo();
+          settled = true;
+          workbench.dismissToast(toast);
+          workbench.toast(`“${entry.name}” restored.`, { variant: "positive" });
+        } catch (error) {
+          workbench.toast(String(error), { id: toast, variant: "negative", duration: Infinity, action: { label: "Retry undo", onClick: () => void undo() } });
+        } finally { undoing = false; }
+      };
+      const toast = workbench.toast(`“${entry.name}” deleted.`, {
+        duration: 8000,
+        action: { label: "Undo", onClick: () => void undo() },
+      });
+      // Owned by the operation: deleting its row unmounts this component.
+      const timer = setTimeout(() => {
+        if (settled || undoing) return;
+        settled = true;
+        workbench.dismissToast(toast);
+        forgetResult();
+        void deletion.commit().catch((error) => workbench.toast(String(error), { variant: "negative" }));
+      }, 8000);
+    } catch (error) {
+      workbench.toast(String(error), { variant: "negative" });
+    }
+  };
+  return <div ref={row} onDoubleClick={() => { if (!entry.isDirectory && !disabled && !active) setRenaming(true); }} onContextMenu={(event) => {
+    event.preventDefault(); event.stopPropagation();
+    if (disabled) return;
+    row.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    setPosition({ x: event.clientX, y: event.clientY });
+  }} onKeyDown={(event) => {
+    if (event.key === "F2" && !renaming && !disabled && !active) {
+      event.preventDefault();
+      setRenaming(true);
+    } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      event.preventDefault(); event.stopPropagation();
+      if (disabled) return;
+      const bounds = event.currentTarget.getBoundingClientRect();
+      setPosition({ x: bounds.left, y: bounds.bottom });
+    }
+  }}>
+    {renaming ? (
+      <div className="file-tree-button">
+        {entry.isDirectory ? <><span aria-hidden="true" className="w-4 shrink-0" /><Folder size={16} aria-hidden="true" /></> : <FileCode2 size={16} aria-hidden="true" />}
+        <RenameField path={entry.path} name={entry.name} directory={entry.isDirectory} className="p-0" close={close} />
+      </div>
+    ) : children}
+    <span ref={anchor} aria-hidden="true" style={{ position: "fixed", left: position?.x ?? 0, top: position?.y ?? 0, width: 1, height: 1, pointerEvents: "none" }} />
+    <Popover triggerRef={anchor} isOpen={position !== null} onOpenChange={(value) => { if (!value) setPosition(null); }} placement="bottom start" offset={2} className="file-context-popover">
+      <Menu aria-label={`Actions for ${entry.name}`} autoFocus="first" className="file-context-menu" onAction={(key) => {
+        setPosition(null);
+        if (key === "open" || key === "run") void open(key === "run");
+        else if (key === "delete") void remove();
+        else if (key === "duplicate") void collections.duplicateFile(entry.path).then(() => workbench.activate("requests")).catch((error) => workbench.toast(String(error), { variant: "negative" }));
+        else setRenaming(true);
+      }}>
+        {!entry.isDirectory && <MenuItem id="open" textValue="Open" className="file-context-item"><FileCode2 size={16} aria-hidden="true" />Open</MenuItem>}
+        {!entry.isDirectory && <MenuItem id="run" textValue="Run" isDisabled={!!active} className="file-context-item"><Play size={16} aria-hidden="true" />Run</MenuItem>}
+        <MenuItem id="rename" textValue="Rename" isDisabled={!!active} className="file-context-item"><Pencil size={16} aria-hidden="true" />Rename</MenuItem>
+        {!entry.isDirectory && <MenuItem id="duplicate" textValue="Duplicate" className="file-context-item"><Copy size={16} aria-hidden="true" />Duplicate</MenuItem>}
+        <MenuItem id="delete" textValue="Delete" isDisabled={!!active} className="file-context-item" data-variant="destructive"><Trash2 size={16} aria-hidden="true" />Delete</MenuItem>
+      </Menu>
+    </Popover>
+  </div>;
+}

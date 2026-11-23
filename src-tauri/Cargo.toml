@@ -1,8 +1,8 @@
 [package]
 name = "hurli"
 version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
+description = "A desktop hurl client"
+authors = ["Joseph Raub"]
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -22,6 +22,11 @@ tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = { version = "2", features = ["watch"] }
+tokio = { version = "1.54.1", features = ["process", "io-util", "time", "sync", "macros", "rt"] }
+tempfile = "3.27.0"
+tauri-plugin-persisted-scope = "2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -31,3 +36,6 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-window-state = "2"

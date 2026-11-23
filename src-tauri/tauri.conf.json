@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "hurli",
+  "productName": "Hurli",
   "version": "0.1.0",
   "identifier": "dev.hurli.desktop",
   "build": {
@@ -12,9 +12,12 @@
   "app": {
     "windows": [
       {
-        "title": "hurli",
-        "width": 800,
-        "height": 600
+        "title": "Hurli",
+        "dragDropEnabled": false,
+        "width": 1100,
+        "height": 760,
+        "minWidth": 560,
+        "minHeight": 480
       }
     ],
     "security": {
@@ -23,6 +26,8 @@
   },
   "bundle": {
     "active": true,
+    "externalBin": ["binaries/hurl", "binaries/hurlfmt"],
+    "resources": ["licenses/"],
     "targets": "all",
     "icon": [
       "icons/32x32.png",

@@ -2,7 +2,26 @@
 
 Planning baseline: 20 November 2026. Source: [Project Specification](<Project Specification.md>).
 
-This plan delivers the specification's local-first Hurl desktop client using **`@artisansdk/architect` and `@artisansdk/workbench` from local files**. That user decision supersedes the specification's shadcn installation, shell, and component recommendations. Tauri 2, React 19, Tailwind 4, React Aria, CodeMirror, Tree-sitter, and Hurl remain the intended stack.
+This plan delivers the specification's local-first Hurl desktop client using **`@artisansdk/architect` pinned to `0.7.4`, with Workbench and Tooltip installed from local files**. That user decision supersedes the specification's shadcn installation, shell, and component recommendations. Tauri 2, React 19, Tailwind 4, React Aria, CodeMirror, Tree-sitter, and Hurl remain the intended stack.
+
+## Implementation progress
+
+- Dependencies installed using Bun: Architect 0.7.4, local Workbench/Tooltip, required peers, Tailwind 4, and compatible TypeScript 5.9. Lucide and react-resizable-panels support the shell.
+- S0.1 implementation added: Architect lifecycle, Workbench modern activity rail, permanent Collections sidebar, empty request workspace, commands, and persisted system/light/dark appearance.
+- Native folder selection now enumerates `.hurl` files, expands nested folders lazily, and opens a sole root-level Hurl file automatically. React Aria owns tree navigation. File reads use the native picker's recursive scope; symlink entries are excluded. This pulls the first collection-browsing slice forward from Sprint 1 to address the reported `~/Desktop/hurli/test.hurl` issue.
+- S0.3/S0.4 implementation added: CodeMirror controllers retain edits and undo across file/screen switches; the local Tree-sitter grammar derives a guarded, single-request method control. Send passes the current unsaved snapshot to Rust and bundled Hurl. The response pane exposes body previews, headers, assertions, and multi-entry/call selection. Cancel and quit cleanup are wired; unsaved buffers prompt before closing. Explicit save and conflict rejection are now implemented; tabs and conflict reconciliation UI remain Sprint 1 work.
+- S0.2/S0.5 groundwork added: Hurl/hurlfmt pinned to 8.1.0, parser grammar pinned to v1.8.0, installer with upstream SHA-256 digests, bundled engine configuration, and licenses. Apple Silicon binaries and parser WASM have been installed without execution. See [Sprint 0 integration notes](<Sprint 0 Integration Notes.md>) for contracts, limits, and pending evidence.
+- User clarification: Collections is always the sole primary sidebar. It stays visible and resizable while settings opens in the main workspace. This supersedes the original specification's collapsible-sidebar option.
+- 23 November: user confirmed native unsaved execution leaves disk untouched and authorized review items 1–4. Real Hurl reports, variable precedence and relative upload contracts, Unicode/CRLF/BOM method edits and undo, native cancellation/retry, and save regression checks now have executed evidence. Cmd+S/Ctrl+S and explicit Save pull a small persistence slice forward from Sprint 1. See the integration notes for results and remaining native desktop interactions. Package provenance and packaging remain deferred until release work.
+- 23 November, later: the user completed the remaining Sprint 0 desktop interactions (Cmd+S in the native app, folder permissions, switching documents and quitting during a run, keyboard tree use, fixed sidebar, light/dark). The user removed `fixtures/` and `scripts/`: tests now construct their inputs inline and exercise Hurli's own code, not captured engine output or helper scripts. **The code is the source of truth; this plan has been updated where it differed.**
+- Work pulled forward from later sprints, now implemented:
+  - **Collection mutations (S3.3, partial):** New file (`untitled.hurl`, then inline naming), inline rename (context menu, F2, double-click for files), Duplicate, and Delete for files and folders. Delete has an 8-second Undo instead of a confirmation dialog. New Folder and Reveal in Finder/Explorer remain.
+  - **In-app drag-and-drop moves (previously deferred):** files and folders move between folders by pointer drag with an insertion line; collapsed folders open after a short hover. Rust refuses to overwrite, to move outside the collection, and to move a folder into itself. Dropping files from the OS file manager remains out of scope.
+  - **Watcher reconciliation (S3.4, partial):** a recursive, debounced watch refreshes the tree. An open file changed elsewhere shows a Reload action (confirming before discarding unsaved edits); a deleted open file is struck through. Dirty-buffer merge and rename tracking remain.
+  - **Syntax highlighting (S1.5):** driven by the grammar's own `highlights.scm` through Tree-sitter queries.
+  - **Response inspector (S2.4, partial):** body formats chosen from Content-Type (JSON, XML, HTML, plain) with Raw and Pretty views; HTML also renders in a sandboxed frame. The panel can expand to fill the window. Timing, Copy, Save Body, Search, and Wrap remain.
+  - **Tooltips:** every labelled control carries a `data-tooltip` for the Tooltip runtime.
+- Frontend layout: each area is a namespace under `src/app/` with its own service provider — `Workbench` (shell, slot overrides, command palette), `Workspace` (Hurli's Workbench plugin and request screen), `Collections`, `Editor`, `Execution`, and `Preferences`. Components used only inside a namespace live in its `Components/` folder; one component per file.
 
 ## Planning assumptions
 
@@ -19,9 +38,9 @@ The supplied Mulligan application is at `/Users/josephraub/Code/mulligan/apps/mu
 
 | Package | Inspected local source | Planned Hurli dependency |
 | --- | --- | --- |
-| `@artisansdk/architect` | Mulligan application's installed package, version `0.7.4` | `file:../mulligan/apps/mulligan-app/node_modules/@artisansdk/architect` |
+| `@artisansdk/architect` | Published package, pinned by the user's installation instruction | `0.7.4` |
 | `@artisansdk/workbench` | Mulligan's actual package directory, version `0.1.0` | `file:../mulligan/packages/workbench` |
-| `@raubjo/tooltip` | Local package also used by Mulligan; Workbench imports its runtime and stylesheet | `file:../mulligan/packages/tooltip` |
+| `@raubjo/tooltip` | Local package also used by Mulligan; Hurli imports its runtime in `main.tsx` and its stylesheet in `App.css` | `file:../mulligan/packages/tooltip` |
 
 Use these paths relative to Hurli's root `package.json`, not relative to `src/` and not literal `~/` paths. The planned manifest fragment is:
 
@@ -35,17 +54,17 @@ Use these paths relative to Hurli's root `package.json`, not relative to `src/` 
 }
 ```
 
-This is an additive fragment; preserve Hurli's other required dependencies. Installation belongs to Sprint 0 and has not been performed as part of writing this plan.
+This is an additive fragment; preserve Hurli's other required dependencies. Installation has been completed using Bun; `package.json` and `bun.lock` record the installed versions and local paths.
 
 Resolve these integration details in Sprint 0:
 
 1. Select and record one package manager and commit its lockfile. Pin the local package source revisions/snapshots used for the sprint; a mutable `file:` directory is not reproducible solely because a lockfile exists.
-2. Workbench and Tooltip declare TypeScript `^5`; Hurli currently declares `~6.0.3`. Plan to use a compatible TypeScript 5 release, retaining the existing Vite setup unless an actual incompatibility requires a change. Do not hide the mismatch with forced peer installation.
+2. Workbench and Tooltip declare TypeScript `^5`; Hurli now uses TypeScript `~5.9.3` instead of the starter's `~6.0.3`, retaining the existing Vite setup. Do not hide peer mismatches with forced installation.
 3. Provide Workbench's `valtio` v2 peer and Architect's `reflect-metadata` peer. Keep React/React DOM aligned on one React 19 version and prevent duplicate React or Architect instances across local packages. Ensure Workbench resolves the local Tooltip dependency as well, using the selected manager's override mechanism if necessary.
 4. Workbench exposes TypeScript source through its package exports; Architect's ordinary browser exports point at `dist/`. Preserve Architect's compiled package files. Do not assume a local source checkout can substitute without a build.
 5. Import `@artisansdk/workbench/react/style.css`, add Tailwind 4 integration, and explicitly include local package sources in Tailwind scanning only where utility classes require it. Handle Vite external-directory access and dependency deduplication narrowly if needed.
 6. Document whether local changes require reinstalling, since `file:` behavior depends on the package manager. Do not assume a live symlink or change the Mulligan packages as part of routine Hurli work.
-7. Architect currently resolves through Mulligan's installed `node_modules` tree. This is usable for local development but fragile after Mulligan reinstalls. Before CI/release, stage exact package snapshots in a documented directory layout and install them using `file:` paths; include transitive dependencies, licenses, and checksums. Release artifacts must run without the Mulligan checkout.
+7. Architect is pinned to the published `0.7.4` package. Workbench and Tooltip still depend on the Mulligan checkout. Before CI/release, stage exact snapshots of those local packages in a documented directory layout and install them using `file:` paths; include transitive dependencies, licenses, and checksums. Release artifacts must run without the Mulligan checkout.
 
 ## Architecture and UI decisions
 
@@ -53,7 +72,7 @@ Resolve these integration details in Sprint 0:
 | --- | --- |
 | Application lifecycle and services | Architect `Application`, service providers, and React `ContextProvider`/`useService`; follow Mulligan's integration pattern without copying its product services |
 | Shell and UI commands | One Workbench instance, React `Shell`, plugins, tools, screens, modals, command palette, and hotkeys |
-| Collection navigation | React Aria Tree inside a Workbench primary-sidebar tool |
+| Collection navigation | React Aria disclosures and buttons inside the Collections primary-sidebar tool, with context menus, inline rename, and pointer drag-and-drop |
 | Main workspace | A Workbench request screen containing request tabs, composer, and vertically resizable response inspector |
 | Settings and environment dialogs | Workbench screens/modals; one owner of focus and keyboard behavior per widget |
 | Styling | Workbench skin plus a small shared neutral light/dark token layer; Tailwind for product layout; no parallel shadcn shell or bespoke component framework |
@@ -63,9 +82,9 @@ Resolve these integration details in Sprint 0:
 | Native boundary | Rust services own authorized roots, safe writes, sidecar execution, output handles, and cleanup |
 | Request transport | Bundled Hurl exclusively; do not use Architect's HTTP client, browser fetch, or a second Rust HTTP path to execute requests |
 
-Suggested first providers are Workbench, Collections/Documents, Execution, and Preferences/Environments. Create providers as their workflows arrive, not an empty framework of future modules. Keep the specification's editor/native module boundaries; adapt frontend composition to Architect providers and Workbench plugins. Stop Workbench and dispose listeners/services during teardown and hot reload.
+Current providers are Workbench, Workspace, Collections, Editor, Execution, and Preferences, each in its own `src/app/` namespace; Environments will follow in Sprint 3. Create providers as their workflows arrive, not an empty framework of future modules. Keep the specification's editor/native module boundaries; adapt frontend composition to Architect providers and Workbench plugins. Stop Workbench and dispose listeners/services during teardown and hot reload.
 
-Keep the specification's sparse toolbar, sidebar, tabs, and composer/response split. Record the shell composition and shared tokens before implementing the full UI. Support light/dark mode without inheriting Mulligan's branding. Persist layout and preferences outside collection folders.
+Keep the specification's sparse toolbar, tabs, and composer/response split. Use Workbench's modern shell with its activity rail and one permanent Collections filesystem sidebar; settings and other screens must never replace that sidebar. Record the shell composition and shared tokens before implementing the full UI. Support light/dark mode without inheriting Mulligan's branding. Persist layout and preferences outside collection folders.
 
 ## Sprint roadmap
 
@@ -89,16 +108,16 @@ The critical path is local package integration → authoritative document contro
 Implementation:
 
 - **S0.1 — Local UI bootstrap.** Apply the file dependencies and compatibility decisions above. Replace the starter view with an Architect-backed Workbench shell containing one request screen, one open-file action, and a minimal response area. Record package provenance and a short UI brief/token map.
-- **S0.2 — Hurl contract spike.** Select a pinned Hurl/hurlfmt release and record binary provenance, licenses, checksums, supported targets, actual JSON/body outputs, diagnostics, variable-file syntax/precedence, and relative-file resolution. Capture a successful response, assertion failure, and multi-entry result as adapter fixtures. Use a local fixture HTTP server, not a live external API.
-- **S0.3 — Parser and offsets spike.** Evaluate grammar license and coverage using representative Hurl syntax. Load WASM locally, inspect the actual web-tree-sitter binding's position units, and establish one explicit CodeMirror/parser offset adapter. Include emoji, accented text, CRLF, comments, and malformed syntax. Do not assume every binding exposes UTF-8 byte offsets identically.
-- **S0.4 — First complete path.** Open a user-selected fixture under an authorized root; show it in CodeMirror; change only its method token through a tiny visual control; execute the unsaved snapshot through Rust and bundled Hurl; display status and body. Keep explicit save separate from execution.
+- **S0.2 — Hurl contract spike.** Select a pinned Hurl/hurlfmt release and record binary provenance, licenses, checksums, supported targets, actual JSON/body outputs, diagnostics, variable-file syntax/precedence, and relative-file resolution. Observe a successful response, assertion failure, and multi-entry result against a local HTTP server, not a live external API, and record the findings. Adapter tests build reports inline rather than storing captured output.
+- **S0.3 — Parser and offsets spike.** Evaluate grammar license and coverage using representative Hurl syntax. Load WASM locally, inspect the actual web-tree-sitter binding's position units, and establish one explicit CodeMirror/parser offset adapter. Include emoji, accented text, CRLF, comments, and malformed syntax as inline test sources. Do not assume every binding exposes UTF-8 byte offsets identically.
+- **S0.4 — First complete path.** Open a user-selected `.hurl` file under an authorized root; show it in CodeMirror; change only its method token through a tiny visual control; execute the unsaved snapshot through Rust and bundled Hurl; display status and body. Keep explicit save separate from execution.
 - **S0.5 — Packaging feasibility.** Define the supported OS/architecture matrix and sidecar acquisition path, exercise an initial packaged sidecar launch when checks are authorized, and identify signing/notarization requirements. Record blockers and revised estimates.
 
 Acceptance:
 
 - The demonstrated request flows through the actual Workbench UI, document controller, Tauri boundary, and Hurl engine.
 - A method edit changes only the intended span and supports undo; executing leaves the source file on disk untouched.
-- Unicode position behavior, Hurl output schema, temp-file working-directory semantics, and grammar limitations have written decisions and representative fixtures.
+- Unicode position behavior, Hurl output schema, temp-file working-directory semantics, and grammar limitations have written decisions and tests against Hurli's own code.
 - Local package resolution and sidecar targets have recorded evidence once verification is authorized. No unsupported target is silently counted as working.
 
 Deferred: full collection browsing, complete response inspector, broad visual controls, and production filesystem operations.
@@ -112,10 +131,10 @@ Deferred: full collection browsing, complete response inspector, broad visual co
 Implementation:
 
 - **S1.1 — Authorized collections.** Native folder selection, recent folders, nested `.hurl` discovery, and Rust-enforced root boundaries. Define symlink handling and permission/missing-directory states before exposing mutations.
-- **S1.2 — Accessible file tree.** React Aria selection, expansion, focus, typeahead, arrow/Home/End navigation, file/folder icons, and method labels where safely derived. Host it in the Workbench sidebar tool.
+- **S1.2 — Accessible file tree.** Implemented: React Aria disclosures and buttons, file/folder icons, keyboard expansion and focus, context menus (also via the ContextMenu key and Shift+F10), and F2 rename in the Collections sidebar tool. Remaining: typeahead and method labels where safely derived.
 - **S1.3 — Documents and tabs.** One controller per file, raw CodeMirror editing/search, unsaved indicators, active tabs, dirty-close/quit prompts, explicit save, and invalid-source editing. Preserve undo state across tab changes.
 - **S1.4 — Safe persistence.** Atomic replacement where supported, revision checks before saving, and a conflict dialog that preserves the unsaved buffer. Define read-only files and save failures. Add pane resizing and local preference persistence.
-- **S1.5 — First shortcuts.** Register Open, Save, Close Tab, and editor Find with appropriate focus handling. Add Hurl syntax highlighting with documented fallback when the grammar cannot classify a construct.
+- **S1.5 — First shortcuts.** Register Open, Save, Close Tab, and editor Find with appropriate focus handling. Hurl syntax highlighting is implemented from the grammar's `highlights.scm`; unclassified constructs render as plain text, and files over 128 Ki code units are not highlighted.
 
 Acceptance:
 
@@ -124,7 +143,7 @@ Acceptance:
 - An external modification between open and save produces an explicit conflict; neither disk text nor the unsaved buffer is silently discarded.
 - Outside-root and symlink-escape mutations are rejected by Rust, independently of UI checks.
 
-Deferred: file-management menus/watchers to Sprint 3; full execution behavior to Sprint 2.
+Deferred: full execution behavior to Sprint 2. File-management menus and watchers were pulled forward and are implemented (see Implementation progress).
 
 ## Sprint 2 — Reliable Hurl execution and responses
 
@@ -135,7 +154,7 @@ Implementation:
 - **S2.1 — Snapshot lifecycle.** Run the current unsaved document with execution ID, document version, selected environment identity, and isolated temporary artifacts. Preserve the documented collection-relative file behavior. Use safe argument arrays and only the pinned sidecar.
 - **S2.2 — Process management.** Registry keyed by execution ID, explicit Send/Cancel state, timeout handling, bounded output, process termination/reaping, and cleanup on success, failure, cancellation, or application exit. Ignore stale results for newer runs.
 - **S2.3 — Output adapter.** Normalize actual pinned Hurl output into per-entry results, duplicate-preserving headers, body handles, timings, assertions, exit status, and classified errors. Keep response bytes independent of metadata and preserve available partial results when a later entry fails.
-- **S2.4 — Response inspector.** Body, Headers, Timing, and Tests tabs; status/duration/size; text/raw/JSON/XML display; Copy, Save Body, Search, and Wrap. Keep original bytes available. Offer metadata and save for binary content, with safe previews only where supported.
+- **S2.4 — Response inspector.** Body, Headers, Timing, and Tests tabs; status/duration/size; Raw/Pretty display chosen from Content-Type (JSON, XML, HTML, plain text) and a sandboxed HTML render; Copy, Save Body, Search, and Wrap. Keep original bytes available. Offer metadata and save for binary content, with safe previews only where supported.
 - **S2.5 — Workflow selection.** Show every executed entry in order and select its response. MVP Send runs the whole file, including chained captures; do not misleadingly promise standalone execution of a selected entry that depends on earlier requests.
 
 Acceptance:
@@ -143,7 +162,7 @@ Acceptance:
 - An unsaved multi-entry file runs without saving and exposes each available response, including non-2xx and assertion-failure bodies.
 - Syntax errors, assertion failures, timeout, TLS, and launch failures have distinct useful states.
 - Cancel stops the process, releases artifacts, and permits another run. Large/binary bodies do not require unbounded IPC strings or UTF-8 decoding.
-- Relative uploads/referenced files work under the recorded resolution contract. Response HTML is text by default; external links require explicit action.
+- Relative uploads/referenced files work under the recorded resolution contract. HTML renders by default in a sandboxed frame (no scripts, forms, navigation, or Tauri access), with Raw and Pretty views available; external links require explicit action.
 
 Deferred: variable-file management to Sprint 3; optional rich binary previews and persistent response history are outside MVP.
 
@@ -155,17 +174,17 @@ Implementation:
 
 - **S3.1 — Variable files.** Discover/select/create/edit Hurl-compatible variable files. Document precedence using the pinned engine; execute with the chosen environment and any supported local override without rewriting `.hurl` files.
 - **S3.2 — Secret handling.** Use ignored local files initially, mask sensitive values in UI diagnostics/logs, avoid exposing values in error messages, and warn before persisting credentials into tracked files. If Git status cannot be established, say so rather than claiming the destination is ignored. Define temporary secret-file permissions and cleanup.
-- **S3.3 — Collection mutations.** New Request, New Folder, Rename, Duplicate, Delete with confirmation, and Reveal in Finder/Explorer. Handle collisions, case-only renames, failed operations, open/dirty tabs, and authorized-root boundaries consistently. State clearly when deletion has no undo.
-- **S3.4 — Watcher reconciliation.** Debounced filesystem events, clean-buffer reload, dirty-buffer conflict handling, and missing/renamed-file states. Reconcile the application's own writes without duplicate tabs or reload loops.
+- **S3.3 — Collection mutations.** New Request, Rename, Duplicate, and Delete for files and folders are implemented, with an 8-second Undo for deletion instead of a confirmation dialog. Remaining: New Folder and Reveal in Finder/Explorer. Collisions are refused, case-only renames are currently refused, and open documents follow renames and moves.
+- **S3.4 — Watcher reconciliation.** Implemented: debounced recursive events refresh the tree; changed open files offer Reload (confirming before discarding edits); deleted open files are struck through. Remaining: dirty-buffer merge, tracking external renames, and suppressing reload prompts for the application's own writes.
 - **S3.5 — Preferences.** Remember recent folders, selected environment, pane sizes, theme, and editor preferences outside the collection. Register associated Workbench commands/modals.
 
 Acceptance:
 
-- The same request runs against two fixture environments with correct precedence and no secret values in diagnostics.
+- The same request runs against two test environments with correct precedence and no secret values in diagnostics.
 - Rename/delete/create operations keep tree selection and tabs coherent; cancellation or failure does not lose a dirty document.
 - External save/rename/delete updates the UI while preserving user edits; denied or missing folders remain recoverable.
 
-Deferred: OS keychain, drag-and-drop moves, autosave, and disk response history. Ordinary safe rename is included; drag-and-drop waits for proven move behavior and an explicit follow-up scope.
+Deferred: OS keychain, autosave, and disk response history. In-app drag-and-drop moves are implemented; dropping files from the OS file manager is not.
 
 ## Sprint 4 — Source-preserving visual essentials
 
@@ -178,7 +197,7 @@ Implementation:
 - **S4.3 — Method and URL.** Add editable method/URL controls and raw/visual switching backed by the same document. Scope MVP visual editing to supported single-entry files; multi-entry files remain fully editable/executable in raw mode.
 - **S4.4 — Headers and query parameters.** Edit ordered rows with stable source identities. Handle duplicate keys and URL-encoded versus section-based params deliberately. Omit checkbox/disable behavior until it has a lossless Hurl source representation; never maintain hidden request semantics outside the file.
 - **S4.5 — Diagnostics and fallback.** Run hurlfmt for validation only, map diagnostics to source, mark ambiguous fields read-only, and offer Edit in Raw at the relevant range. Version diagnostics so an old result cannot overwrite current feedback.
-- **S4.6 — Preservation corpus.** Add golden fixtures for each supported edit, Unicode/CRLF, missing/invalid nodes, comments, duplicate fields, unsupported sections, and raw-to-visual transitions.
+- **S4.6 — Preservation corpus.** Add golden byte-comparison tests, with inline sources, for each supported edit, Unicode/CRLF, missing/invalid nodes, comments, duplicate fields, unsupported sections, and raw-to-visual transitions.
 
 Acceptance:
 
@@ -198,7 +217,7 @@ Implementation:
 - **S5.1 — Text and JSON bodies.** Embed CodeMirror for supported bodies; patch only their proven ranges and preserve raw escapes/delimiters. Disable unsafe conversions or unsupported multipart/GraphQL/multiline constructs with a direct raw fallback.
 - **S5.2 — Basic and bearer authentication.** Project the pinned Hurl forms supported by the grammar, preserve variable references, detect conflicting explicit auth headers, and warn before saving literal credentials. Never silently convert or replace unsupported auth constructs.
 - **S5.3 — Limited assertions/captures.** Define and document the exact initial subset: expected status, simple supported header/JSONPath equality assertions, and simple supported header/JSONPath captures. Implement only forms proven safe by the grammar/patch corpus; keep advanced filters/predicates and ambiguous forms in raw mode.
-- **S5.4 — Integrated authoring.** Wire Params, Headers, Body, Auth, and Assertions into the request screen with clear unsupported/read-only states. Extend golden fixtures and execution examples for each newly supported construct.
+- **S5.4 — Integrated authoring.** Wire Params, Headers, Body, Auth, and Assertions into the request screen with clear unsupported/read-only states. Extend the golden tests and execution examples for each newly supported construct.
 
 Acceptance:
 
@@ -255,7 +274,7 @@ Tests should accompany the relevant implementation work; their execution remains
 | Mutable local SDK packages and peer mismatches | Recorded source provenance; dependency/bootstrap checks when authorized | S0; reproducible staging completed S7 |
 | Source loss or wrong offsets | Golden byte comparisons, Unicode/CRLF cases, undo/redo and stale-version scenarios | S0, expanded S4–5 |
 | File overwrite or root escape | Rust cases for revisions, symlinks, atomic save failures, and unauthorized paths | S1, expanded S3 |
-| Hurl schema/relative-path assumptions | Actual pinned-engine fixtures, chained entries, relative uploads, and failure outputs | S0, expanded S2 |
+| Hurl schema/relative-path assumptions | Recorded pinned-engine observations; inline adapter tests for chained entries, bodies, and failure outputs | S0, expanded S2 |
 | Resource leaks and huge responses | Process cleanup/cancel scenarios, disk-backed body handles, bounded rendering | S2, expanded S6 |
 | Environment and credential leakage | Variable precedence cases, masking, persistence warnings, and log inspection | S3, expanded S5–6 |
 | Accessible shell integration | Keyboard flow, focus return, tree/tab semantics, and resizing | S1 onward; completed S6 |
@@ -267,6 +286,6 @@ Scope reductions may remove advanced visual coverage, rich binary previews, or o
 
 MVP is complete when a developer can open a folder, browse files accessibly, edit raw or supported visual Hurl, choose an environment, execute an unsaved snapshot using bundled Hurl, inspect every response, cancel, save safely, and use the same files in terminal/CI workflows.
 
-Keep these out of the initial sprint commitment: cloud sync/accounts/teams, telemetry, SQLite, import/export, OS keychain integration, disk response history, autosave, external Hurl overrides, advanced visual body/assertion editors, multi-entry visual editing, and filesystem drag-and-drop. Revisit them after the MVP workflow is reliable.
+Keep these out of the initial sprint commitment: cloud sync/accounts/teams, telemetry, SQLite, import/export, OS keychain integration, disk response history, autosave, external Hurl overrides, advanced visual body/assertion editors, multi-entry visual editing, and dropping files from the OS file manager. Revisit them after the MVP workflow is reliable.
 
 Before Sprint 0 closes, record the selected Hurl release, grammar and license, package manager, local dependency snapshot strategy, supported OS/architecture matrix, relative-file execution semantics, and revised delivery estimate. The remaining sprints depend on those concrete decisions, not assumptions about third-party APIs.
