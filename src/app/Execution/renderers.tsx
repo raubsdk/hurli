@@ -1,4 +1,8 @@
 import type { ReactNode } from "react";
+import type { Extension } from "@codemirror/state";
+import { json } from "@codemirror/lang-json";
+import { html } from "@codemirror/lang-html";
+import { xml } from "@codemirror/lang-xml";
 
 export type BodyFormat = "rendered" | "pretty" | "raw";
 
@@ -17,6 +21,9 @@ export abstract class ResponseRenderer {
   raw(source: string): string {
     return source;
   }
+
+  /** CodeMirror language that colours the body in the viewer; none for plain text. */
+  readonly language: Extension = [];
 
   /** A live view of the body, for formats that have one. */
   render?(source: string): ReactNode;
@@ -38,6 +45,7 @@ export abstract class ResponseRenderer {
 export class JsonRenderer extends ResponseRenderer {
   readonly label = "JSON";
   accepts(type: string) { return type.includes("json"); }
+  override readonly language = json();
 
   // Re-indents the original text instead of JSON.stringify(JSON.parse()), which would round integers past 2^53.
   pretty(source: string) {
@@ -71,6 +79,7 @@ export class JsonRenderer extends ResponseRenderer {
 export class HtmlRenderer extends ResponseRenderer {
   readonly label = "HTML";
   accepts(type: string) { return type.includes("html"); }
+  override readonly language = html();
 
   pretty(source: string) {
     // DOMParser builds an inert document: no scripts run, nothing loads. Malformed markup comes out repaired; Raw shows the original.
@@ -115,6 +124,7 @@ export function inertHtml(source: string): string {
 export class XmlRenderer extends ResponseRenderer {
   readonly label = "XML";
   accepts(type: string) { return type.includes("xml"); }
+  override readonly language = xml();
 
   pretty(source: string) {
     const document = new DOMParser().parseFromString(source, "application/xml");

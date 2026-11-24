@@ -4,9 +4,10 @@ import { Feedback, PointerActivationConstraints, PointerSensor } from "@dnd-kit/
 import { pointerIntersection } from "@dnd-kit/collision";
 import { useService, useSignal } from "@artisansdk/architect/react";
 import { useWorkbench } from "@artisansdk/workbench/react";
+import { Menu, MenuItem, Popover } from "react-aria-components";
 import { Button } from "../../../components/ui/button";
 import { Collapsible, CollapsibleContent } from "../../../components/ui/collapsible";
-import { ChevronRight, FileCode2, FilePlus2, Folder, FolderOpen, X } from "lucide-react";
+import { ChevronRight, FileCode2, FilePlus2, Folder, FolderOpen, FolderPlus, X } from "lucide-react";
 import { FileContextMenu } from "./FileContextMenu";
 import { DraggableFileRow, DragSource } from "./DraggableFileRow";
 import { Collections, within, type Entry } from "../Collections";
@@ -34,7 +35,7 @@ export function Tree() {
   const [dragged, setDragged] = useState<{ path: string; parent: string; isDirectory: boolean } | null>(null);
   const [moving, setMoving] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [untitled, setUntitled] = useState<string | null>(null); // new file waiting for its first name
+  const [untitled, setUntitled] = useState<string | null>(null); // new file or folder waiting for its first name
   const entries = root ? directories[root] ?? [] : [];
   const name = root?.split(/[\\/]/).filter(Boolean).pop() || root;
 
@@ -77,6 +78,14 @@ export function Tree() {
   const justDragged = useRef(false);
   const typed = useRef({ text: "", at: 0 });
   const toastError = (error: unknown) => workbench.toast(error instanceof Error ? error.message : String(error), { variant: "negative" });
+  // New request / New folder at the collection root, from the header buttons or a right-click on the tree's empty space.
+  function create(kind: "file" | "folder") {
+    setCreating(true);
+    const made = kind === "file" ? collections.createUntitled().then((path) => { workbench.activate("requests"); return path; }) : collections.createFolder();
+    void made.then(setUntitled).catch(toastError).finally(() => setCreating(false));
+  }
+  const menuAnchor = useRef<HTMLSpanElement>(null);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
 
   // Tree keys over the visible rows: arrows, Home/End, Right/Left to expand, collapse or reach the parent, and typeahead.
   function navigate(event: React.KeyboardEvent<HTMLElement>) {
@@ -133,7 +142,9 @@ export function Tree() {
   // Folders come first and each group is sorted by name, so the silhouette sits where the item will land after the move.
   function renderChildren(directory: string, items: Entry[], depth: number) {
     // A new file stays at the bottom until it is named, then sorts normally.
-    const ordered = untitled ? [...items.filter((entry) => entry.path !== untitled), ...items.filter((entry) => entry.path === untitled)] : items;
+    // (A new folder already sorts among the folders.)
+    const pending = items.find((entry) => entry.path === untitled && !entry.isDirectory);
+    const ordered = pending ? [...items.filter((entry) => entry !== pending), pending] : items;
     const nodes = ordered.map((entry) => renderEntry(entry, directory, depth));
     if (dragged && dropTarget === directory) {
       const filename = dragged.path.split(/[\\/]/).pop() ?? "";
@@ -154,7 +165,7 @@ export function Tree() {
           isExpanded={isOpen}
           onExpandedChange={(open) => { if (!justDragged.current) collections.setExpanded(entry.path, open); }}
         >
-          <FileContextMenu entry={entry} disabled={moving}>
+          <FileContextMenu entry={entry} disabled={moving} startRenaming={entry.path === untitled} onRenameEnd={() => setUntitled(null)} onCreated={setUntitled}>
             <DropDir directory={entry.path} depth={depth + 1} className="file-tree-drop-zone"><DragSource entry={entry} parent={parent} disabled={moving}>
               <Button slot="trigger" data-tooltip={entry.name} data-path={entry.path} data-name={entry.name}>
                 <ChevronRight size={16} aria-hidden="true" className="file-tree-chevron" style={{ transform: isOpen ? "rotate(90deg)" : undefined }} />
@@ -214,17 +225,19 @@ export function Tree() {
         void collections.move(String(source.id), directory).catch((reason) => workbench.toast(String(reason), { variant: "negative" })).finally(() => { setMoving(false); setDragged(null); });
       }}
     >
-    <div ref={tree} className="py-4 text-sm" data-tree-dragging={dragged ? true : undefined}>
+    {/* min-h-full so a right-click anywhere below the rows still reaches the tree. Rows stop their own right-clicks. */}
+    <div ref={tree} className="min-h-full py-4 text-sm" data-tree-dragging={dragged ? true : undefined} onContextMenu={(event) => {
+      if (!root || creating || opening) return;
+      event.preventDefault();
+      setMenuAt({ x: event.clientX, y: event.clientY });
+    }}>
       <DropDir directory={root ?? ""} depth={0} className="file-tree-drop-zone flex min-w-0 items-center gap-2">
         <p className="min-w-0 flex-1 truncate font-medium" tabIndex={root ? 0 : undefined} data-tooltip={root ?? undefined} data-tooltip-place="bottom">{name ?? "No collection open"}</p>
-        {root && <button type="button" className="collection-action" data-tooltip="New file" aria-label="New file" disabled={creating || opening} onClick={() => {
-          setCreating(true);
-          void collections.createUntitled().then((path) => {
-            workbench.activate("requests");
-            setUntitled(path);
-          }).catch((reason) => workbench.toast(reason instanceof Error ? reason.message : String(reason), { variant: "negative" })).finally(() => setCreating(false));
-        }}>
+        {root && <button type="button" className="collection-action" data-tooltip="New request" aria-label="New request" disabled={creating || opening} onClick={() => create("file")}>
           <FilePlus2 size={16} aria-hidden="true" />
+        </button>}
+        {root && <button type="button" className="collection-action" data-tooltip="New folder" aria-label="New folder" disabled={creating || opening} onClick={() => create("folder")}>
+          <FolderPlus size={16} aria-hidden="true" />
         </button>}
       </DropDir>
       {!root && <button type="button" className="folder-button mt-3" onClick={() => void collections.openFolder().catch(toastError)} disabled={opening}>
@@ -260,6 +273,13 @@ export function Tree() {
           </DropDir>
         </nav>
       )}
+      <span ref={menuAnchor} aria-hidden="true" style={{ position: "fixed", left: menuAt?.x ?? 0, top: menuAt?.y ?? 0, width: 1, height: 1, pointerEvents: "none" }} />
+      <Popover triggerRef={menuAnchor} isOpen={menuAt !== null} onOpenChange={(open) => { if (!open) setMenuAt(null); }} placement="bottom start" offset={2} className="file-context-popover">
+        <Menu aria-label="Collection actions" autoFocus="first" className="file-context-menu" onAction={(key) => { setMenuAt(null); create(key === "folder" ? "folder" : "file"); }}>
+          <MenuItem id="file" textValue="New request" className="file-context-item"><FilePlus2 size={16} aria-hidden="true" />New request</MenuItem>
+          <MenuItem id="folder" textValue="New folder" className="file-context-item"><FolderPlus size={16} aria-hidden="true" />New folder</MenuItem>
+        </Menu>
+      </Popover>
     </div>
     </DragDropProvider>
   );

@@ -10,7 +10,7 @@ import { DocumentController } from "../Editor/DocumentController";
 import { Execution } from "./Execution";
 import { Select } from "../../components/ui/select";
 import { Collapsible, CollapsibleContent } from "../../components/ui/collapsible";
-import { Button as AriaButton } from "react-aria-components";
+import { Button as AriaButton, Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import { ResponseRenderer, type BodyFormat } from "./renderers";
 import { BodyViewer } from "./BodyViewer";
 import { IMAGE_LIMIT, VIEW_LIMIT, formatBytes, useBody, useImage } from "./useBody";
@@ -104,6 +104,7 @@ export function ResponsePane({ document }: { document: DocumentController }) {
 
   return (
     <section className="response-pane" aria-label="Response" aria-busy={running || (!!response && !body.done)} data-expanded={expanded || undefined}>
+      <Tabs selectedKey={view} onSelectionChange={(key) => setView(String(key))} className="flex min-h-0 flex-1 flex-col">
       <header className="response-toolbar">
         <h2 className="font-medium">Response</h2>
         {response && <span className="font-mono text-xs">{response.status} · {call.entry.time} ms · {formatBytes(response.size)}</span>}
@@ -111,14 +112,16 @@ export function ResponsePane({ document }: { document: DocumentController }) {
         {record?.result?.success && <span className="text-xs text-muted" role="status">Passed</span>}
         {record && !running && record.version !== version && <span className="text-xs text-muted">Source changed since this run</span>}
         {calls.length > 1 && (
-          <select aria-label="Response entry" data-tooltip="Response entry" value={position} onChange={(event) => setSelected(Number(event.target.value))}>
-            {calls.map((item, index) => <option key={index} value={index}>Entry {item.entry.index}, call {item.index + 1} · {item.response.status}</option>)}
-          </select>
+          <Select aria-label="Response entry" value={String(position)} onChange={(value) => setSelected(Number(value))}
+            options={calls.map((item, index) => ({ value: String(index), label: `Entry ${item.entry.index}, call ${item.index + 1} · ${item.response.status}` }))} />
         )}
         {view === "body" && formats.length > 0 && <Select aria-label="Body formatting" value={shown} onChange={setFormat} options={formats} />}
-        {response && <Select className="ml-auto" aria-label="Response view" value={view} onChange={setView} options={[
-          { value: "body", label: "Body" }, { value: "headers", label: "Headers" }, { value: "timing", label: "Timing" }, { value: "tests", label: "Tests" },
-        ]} />}
+        {response && <TabList aria-label="Response view" className="response-tabs ml-auto">
+          <Tab id="body" className="response-tab">Body</Tab>
+          <Tab id="headers" className="response-tab">Headers</Tab>
+          <Tab id="timing" className="response-tab">Timing</Tab>
+          <Tab id="tests" className="response-tab">Tests</Tab>
+        </TabList>}
         {view === "body" && response?.body && <>
           <button type="button" className="collection-action" aria-label="Find in response" aria-keyshortcuts="Meta+F Control+F" data-tooltip={searchable ? `Find in response (${/Mac/.test(navigator.platform) ? "⌘F" : "Ctrl+F"})` : "Find is available for text responses"} disabled={!searchable} onClick={find}>
             <Search size={14} aria-hidden="true" />
@@ -151,7 +154,7 @@ export function ResponsePane({ document }: { document: DocumentController }) {
           </>}
         </Collapsible>}
         {response ? <>
-          {view === "body" && <>
+          <TabPanel id="body" className="flex min-h-0 flex-1 flex-col">
             {body.error && <p role="alert" className="px-4 py-3 text-sm">{body.error}</p>}
             {body.binary
               ? image.url
@@ -167,23 +170,24 @@ export function ResponsePane({ document }: { document: DocumentController }) {
                   ? <p role="status" className="px-4 py-3 text-sm text-muted">Loading body…</p>
                   : rendered
                     ? rendered
-                    : <BodyViewer viewRef={viewer} key={`${record!.id}:${position}:${effective}`} text={effective === "pretty" ? pretty ?? body.text : body.text} wrap={wrap} />}
+                    : <BodyViewer viewRef={viewer} key={`${record!.id}:${position}:${effective}`} text={effective === "pretty" ? pretty ?? body.text : body.text} wrap={wrap} language={renderer.language} />}
             {!body.binary && body.done && !body.complete && !body.error && <p className="border-t border-border px-4 py-2 text-xs text-muted">
               Showing the first {formatBytes(VIEW_LIMIT)} of {formatBytes(response.size)}. Save the body to keep all of it.
             </p>}
             {shown !== "raw" && body.complete && body.text.length > PRETTY_LIMIT && <p className="border-t border-border px-4 py-2 text-xs text-muted">
               Too large to format here, so it’s shown raw.
             </p>}
-          </>}
-          {view === "headers" && <table className="response-headers"><thead><tr><th scope="col">Name</th><th scope="col">Value</th></tr></thead><tbody>
+          </TabPanel>
+          <TabPanel id="headers"><table className="response-headers"><thead><tr><th scope="col">Name</th><th scope="col">Value</th></tr></thead><tbody>
             {response.headers.map((header, index) => <tr key={index}><th scope="row">{header.name}</th><td>{header.value}</td></tr>)}
-          </tbody></table>}
-          {view === "timing" && <Timing timings={call.timings} />}
-          {view === "tests" && (call.entry.asserts.length ? <ul className="px-4 py-3 text-sm">
+          </tbody></table></TabPanel>
+          <TabPanel id="timing"><Timing timings={call.timings} /></TabPanel>
+          <TabPanel id="tests">{call.entry.asserts.length ? <ul className="px-4 py-3 text-sm">
             {call.entry.asserts.map((assertion, index) => <li key={index} className="mb-2 whitespace-pre-wrap">{assertion.success ? "Passed" : "Failed"} · line {assertion.line}{assertion.message && ` — ${assertion.message}`}</li>)}
-          </ul> : <p className="px-4 py-3 text-sm text-muted">No assertions reported for this entry.</p>)}
+          </ul> : <p className="px-4 py-3 text-sm text-muted">No assertions reported for this entry.</p>}</TabPanel>
         </> : !record?.error && !record?.result?.diagnostics && <p className="px-4 py-6 text-sm text-muted">{running ? "Waiting for Hurl…" : record?.result ? "No HTTP response was returned." : "Send the file to see its response here."}</p>}
       </div>
+      </Tabs>
     </section>
   );
 }

@@ -12,6 +12,9 @@
   "dependencies": {
     "@artisansdk/architect": "0.7.4",
     "@artisansdk/workbench": "file:../mulligan/packages/workbench",
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-xml": "^6.1.0",
     "@codemirror/language": "^6.13.1",
     "@codemirror/search": "^6.7.2",
     "@codemirror/state": "^6.7.6",
@@ -20,6 +23,8 @@
     "@dnd-kit/collision": "^0.5.3",
     "@dnd-kit/dom": "^0.5.3",
     "@dnd-kit/react": "^0.5.3",
+    "@lezer/common": "^1.5.6",
+    "@lezer/highlight": "^1.2.5",
     "@raubjo/tooltip": "file:../mulligan/packages/tooltip",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",

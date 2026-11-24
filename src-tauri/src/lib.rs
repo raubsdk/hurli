@@ -42,6 +42,7 @@ pub fn run() {
             execution::release_run,
             documents::save_document,
             documents::create_document,
+            documents::create_folder,
             documents::move_document,
             documents::delete_document,
             documents::undo_delete,

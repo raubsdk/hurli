@@ -114,6 +114,31 @@ pub fn create_document(app: tauri::AppHandle, directory: String, name: String) -
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// Create an empty folder without replacing an existing file or folder.
+#[tauri::command]
+pub fn create_folder(app: tauri::AppHandle, directory: String, name: String) -> Result<String, String> {
+    let directory = regular_path(Path::new(&directory))?;
+    if !directory.is_dir() || !app.fs_scope().is_allowed(&directory) || !app.fs_scope().is_allowed(&directory.join(&name)) {
+        return Err("Open this collection folder before creating a folder.".into());
+    }
+    Ok(make_folder(&directory, &name)?.to_string_lossy().into_owned())
+}
+
+fn make_folder(directory: &Path, name: &str) -> Result<std::path::PathBuf, String> {
+    if name.trim() != name || name.is_empty() || name.starts_with('.') || name.chars().any(|c| c.is_control() || "/\\:*?\"<>|".contains(c)) {
+        return Err("Enter a folder name without slashes or special characters.".into());
+    }
+    let path = directory.join(name);
+    fs::create_dir(&path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            "A file or folder with that name already exists. Choose another name.".to_string()
+        } else {
+            format!("Could not create the folder: {error}")
+        }
+    })?;
+    Ok(path)
+}
+
 /// Move or rename a file or folder without replacing an existing destination.
 #[tauri::command]
 pub fn move_document(app: tauri::AppHandle, runner: tauri::State<'_, crate::execution::Runner>, root: String, path: String, directory: String, name: Option<String>) -> Result<String, String> {
@@ -214,6 +239,21 @@ pub fn delete_document(app: tauri::AppHandle, pending: tauri::State<'_, DeletedF
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    pub fn makes_folders_without_replacing_anything() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = make_folder(directory.path(), "New Folder").unwrap();
+        assert!(folder.is_dir());
+        fs::write(folder.join("keep.hurl"), "GET http://localhost").unwrap();
+        assert!(make_folder(directory.path(), "New Folder").unwrap_err().contains("already exists"));
+        assert!(folder.join("keep.hurl").is_file());
+        fs::write(directory.path().join("file"), "").unwrap();
+        assert!(make_folder(directory.path(), "file").unwrap_err().contains("already exists"));
+        for bad in ["", " padded", ".hidden", "a/b", "a\\b", "../up"] {
+            assert!(make_folder(directory.path(), bad).is_err(), "{bad:?} should be refused");
+        }
+    }
 
     #[test]
     pub fn saves_exact_bytes_and_rejects_conflicts() {

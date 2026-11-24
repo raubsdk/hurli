@@ -464,15 +464,37 @@ export class Collections {
     await this.openFile(copy);
   }
 
-  /** Creates an empty "untitled.hurl" (then "untitled 2.hurl", …) in the collection root, opens it and returns its path. */
-  public async createUntitled(): Promise<string> {
+  /**
+   * Creates an empty "untitled.hurl" (then "untitled 2.hurl", …) in `directory` (default: the collection root), opens
+   * it and returns its path.
+   */
+  public async createUntitled(directory?: string): Promise<string> {
     const { root } = this.state.get();
     if (!root) throw new Error("Open a collection first.");
     const generation = this.generation;
-    const file = await this.createUnique(root, "untitled");
+    const parent = directory ?? root;
+    const file = await this.createUnique(parent, "untitled");
     await this.refreshDirectories();
+    if (parent !== root) this.setExpanded(parent, true);
     if (generation === this.generation) await this.openFile(file);
     return file.path;
+  }
+
+  /** Creates "New Folder" (then "New Folder 2", …) in `directory` (default: the collection root) and returns it. */
+  public async createFolder(directory?: string): Promise<string> {
+    const { root } = this.state.get();
+    if (!root) throw new Error("Open a collection first.");
+    const parent = directory ?? root;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const path = await invoke<string>("create_folder", { directory: parent, name: `New Folder${attempt > 1 ? ` ${attempt}` : ""}` });
+        await this.refreshDirectories();
+        if (parent !== root) this.setExpanded(parent, true);
+        return path;
+      } catch (error) {
+        if (attempt >= 100 || !String(error).includes("already exists")) throw error;
+      }
+    }
   }
 
   // create_document never overwrites, so try "<base>.hurl", "<base> 2.hurl", … until a name is free.

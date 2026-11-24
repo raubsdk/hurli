@@ -15,7 +15,7 @@ This plan delivers the specification's local-first Hurl desktop client using **`
 - 23 November: user confirmed native unsaved execution leaves disk untouched and authorized review items 1–4. Real Hurl reports, variable precedence and relative upload contracts, Unicode/CRLF/BOM method edits and undo, native cancellation/retry, and save regression checks now have executed evidence. Cmd+S/Ctrl+S and explicit Save pull a small persistence slice forward from Sprint 1. See the integration notes for results and remaining native desktop interactions. Package provenance and packaging remain deferred until release work.
 - 23 November, later: the user completed the remaining Sprint 0 desktop interactions (Cmd+S in the native app, folder permissions, switching documents and quitting during a run, keyboard tree use, fixed sidebar, light/dark). The user removed `fixtures/` and `scripts/`: tests now construct their inputs inline and exercise Hurli's own code, not captured engine output or helper scripts. **The code is the source of truth; this plan has been updated where it differed.**
 - Work pulled forward from later sprints, now implemented:
-  - **Collection mutations (S3.3, partial):** New file (`untitled.hurl`, then inline naming), inline rename (context menu, F2, double-click for files), Duplicate, and Delete for files and folders. Delete has an 8-second Undo instead of a confirmation dialog. New Folder and Reveal in Finder/Explorer remain.
+  - **Collection mutations (S3.3, partial):** New file (`untitled.hurl`, then inline naming), inline rename (context menu, F2, double-click for files), Duplicate, and Delete for files and folders. Delete has an 8-second Undo instead of a confirmation dialog. New Folder (header button; "New Folder", then inline naming). Reveal in Finder/Explorer remains.
   - **In-app drag-and-drop moves (previously deferred):** files and folders move between folders by pointer drag with an insertion line; collapsed folders open after a short hover. Rust refuses to overwrite, to move outside the collection, and to move a folder into itself. Dropping files from the OS file manager remains out of scope.
   - **Watcher reconciliation (S3.4, partial):** a recursive, debounced watch refreshes the tree. An open file changed elsewhere shows a Reload action (confirming before discarding unsaved edits); a deleted open file is struck through. Dirty-buffer merge and rename tracking remain.
   - **Syntax highlighting (S1.5):** driven by the grammar's own `highlights.scm` through Tree-sitter queries.
@@ -116,6 +116,7 @@ Keep the specification's sparse toolbar, tabs, and composer/response split. Use 
 | 5 — Bodies, auth, and assertions | 2 weeks | Author common API requests visually with safe raw fallback | Sprint 4 patch engine |
 | 6 — Daily-use quality | 2 weeks | Complete keyboard workflow and reliable handling of large files/responses | Sprints 1–5 |
 | 7 — Packaging and release | 2 weeks | Installable, documented, cross-platform MVP | Previous sprint gates and release inputs |
+| 8 — Encoded and binary responses (post-MVP) | 1 week | Compressed bodies read as text; binary bodies inspectable as hex | Sprint 2 body streaming; Sprint 6 response budgets |
 
 The critical path is local package integration → authoritative document controller → safe execution → verified source patching → packaged release. Start packaging feasibility in Sprint 0 and preserve it throughout; do not discover unsupported sidecar targets in Sprint 7.
 
@@ -196,7 +197,7 @@ Implementation:
 
 - **S3.1 — Variable files.** Discover/select/create/edit Hurl-compatible variable files. Document precedence using the pinned engine; execute with the chosen environment and any supported local override without rewriting `.hurl` files.
 - **S3.2 — Secret handling.** Use ignored local files initially, mask sensitive values in UI diagnostics/logs, avoid exposing values in error messages, and warn before persisting credentials into tracked files. If Git status cannot be established, say so rather than claiming the destination is ignored. Define temporary secret-file permissions and cleanup.
-- **S3.3 — Collection mutations.** New Request, Rename, Duplicate, and Delete for files and folders are implemented, with an 8-second Undo for deletion instead of a confirmation dialog. Remaining: New Folder and Reveal in Finder/Explorer. Collisions are refused, case-only renames are currently refused, and open documents follow renames and moves.
+- **S3.3 — Collection mutations.** New Request, Rename, Duplicate, and Delete for files and folders are implemented, with an 8-second Undo for deletion instead of a confirmation dialog. New Folder creates "New Folder" (then "New Folder 2"…) at the collection root and opens inline naming. Remaining: Reveal in Finder/Explorer. Collisions are refused, case-only renames are currently refused, and open documents follow renames and moves.
 - **S3.4 — Watcher reconciliation.** Implemented: debounced recursive events refresh the tree; changed open files offer Reload (confirming before discarding edits); deleted open files are struck through. Remaining: dirty-buffer merge, tracking external renames, and suppressing reload prompts for the application's own writes.
 - **S3.5 — Preferences.** Remember recent folders, selected environment, pane sizes, theme, and editor preferences outside the collection. Register associated Workbench commands/modals.
 
@@ -288,6 +289,23 @@ Acceptance:
 - Packaged Hurli opens and runs `.hurl` files on every supported target without accounts, a system Hurl installation, or the Mulligan source tree.
 - The full MVP workflow and preservation gate have executed evidence, with no unresolved source-loss, unauthorized-write, or secret-disclosure defects.
 - Missing signing credentials or unexecuted checks are explicit release blockers; an unsigned build or unverified target is not labeled release-ready.
+
+## Sprint 8 — Encoded and binary responses (post-MVP)
+
+**Goal:** no response body is a dead end. Today a body that isn't valid UTF-8 shows only its type, size, and Save (images preview). That includes text sent compressed, such as `GET https://httpbin.org/brotli` (JSON with `Content-Encoding: br`), because the viewer reads the bytes Hurl kept, still encoded.
+
+Implementation:
+
+- **S8.1 — Content-Encoding decoding.** When Rust streams a kept body to the viewer, undo `br`, `gzip`, `deflate`, and `zstd` (including stacked encodings, in reverse header order) before the UTF-8 check, so decoded text gets the normal viewer: colouring, Pretty, Find, Copy, and the XPath/JSONPath/assert menu. Show a "Decoded from br" note and the decoded size beside the transfer size. Save offers the decoded body and the exact bytes received. Bound decoded output by the viewer limit so a decompression bomb cannot exhaust memory; an unknown or failed encoding falls back to today's binary view with the reason.
+- **S8.2 — Hex view.** For bodies that are binary after decoding (protobuf, PDF, archives, unknown types): offset, hex, and ASCII columns, streamed in chunks like the text viewer and capped at the response budget, with Find by hex bytes or text and Copy of a selected range as hex. Images keep their preview, with Hex as a second view.
+
+Acceptance:
+
+- `GET https://httpbin.org/brotli`, `/gzip`, and `/deflate` display as formatted JSON with the decoded note; Save can produce both the decoded JSON and the original encoded bytes, byte-for-byte.
+- A body over the viewer limit after decoding shows its first part with the existing "Showing the first…" note, and memory stays bounded.
+- A binary body (for example `GET https://httpbin.org/image/png` viewed as Hex, or a zip) shows correct offsets and bytes, scrolls smoothly at the size cap, and copies selected ranges as hex.
+
+Deferred: protobuf/msgpack decoding, structural previews (PDF pages, archive listings), and editing bodies.
 
 ## Quality gates and scope control
 

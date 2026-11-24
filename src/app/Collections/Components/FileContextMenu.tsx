@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Menu, MenuItem, Popover } from "react-aria-components";
 import { useService, useSignal } from "@artisansdk/architect/react";
 import { useWorkbench } from "@artisansdk/workbench/react";
-import { Copy, FileCode2, Folder, Play, Pencil, Trash2 } from "lucide-react";
+import { Copy, FileCode2, FilePlus2, Folder, FolderPlus, Play, Pencil, Trash2 } from "lucide-react";
 import { Collections, type Entry } from "../Collections";
 import { Execution } from "../../Execution/Execution";
 import { RenameField } from "./RenameField";
 
-export function FileContextMenu({ entry, children, disabled, startRenaming = false, onRenameEnd }: { entry: Entry; children: ReactNode; disabled: boolean; startRenaming?: boolean; onRenameEnd?: () => void }) {
+/** `onCreated` receives a request or folder made inside a folder from this menu, so the tree can start naming it. */
+export function FileContextMenu({ entry, children, disabled, startRenaming = false, onRenameEnd, onCreated }: { entry: Entry; children: ReactNode; disabled: boolean; startRenaming?: boolean; onRenameEnd?: () => void; onCreated?: (path: string) => void }) {
   const collections = useService(Collections);
   const execution = useService(Execution);
   const { active } = useSignal(execution.state);
@@ -85,9 +86,13 @@ export function FileContextMenu({ entry, children, disabled, startRenaming = fal
         setPosition(null);
         if (key === "open" || key === "run") void open(key === "run");
         else if (key === "delete") void remove();
+        else if (key === "new-request") void collections.createUntitled(entry.path).then((path) => { workbench.activate("requests"); onCreated?.(path); }).catch((error) => workbench.toast(String(error), { variant: "negative" }));
+        else if (key === "new-folder") void collections.createFolder(entry.path).then((path) => onCreated?.(path)).catch((error) => workbench.toast(String(error), { variant: "negative" }));
         else if (key === "duplicate") void collections.duplicateFile(entry.path).then(() => workbench.activate("requests")).catch((error) => workbench.toast(String(error), { variant: "negative" }));
         else setRenaming(true);
       }}>
+        {entry.isDirectory && <MenuItem id="new-request" textValue="New request" className="file-context-item"><FilePlus2 size={16} aria-hidden="true" />New request</MenuItem>}
+        {entry.isDirectory && <MenuItem id="new-folder" textValue="New folder" className="file-context-item"><FolderPlus size={16} aria-hidden="true" />New folder</MenuItem>}
         {!entry.isDirectory && <MenuItem id="open" textValue="Open" className="file-context-item"><FileCode2 size={16} aria-hidden="true" />Open</MenuItem>}
         {!entry.isDirectory && <MenuItem id="run" textValue="Run" isDisabled={!!active} className="file-context-item"><Play size={16} aria-hidden="true" />Run</MenuItem>}
         <MenuItem id="rename" textValue="Rename" isDisabled={!!active} className="file-context-item"><Pencil size={16} aria-hidden="true" />Rename</MenuItem>
