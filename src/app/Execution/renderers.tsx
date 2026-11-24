@@ -3,6 +3,7 @@ import type { Extension } from "@codemirror/state";
 import { json } from "@codemirror/lang-json";
 import { html } from "@codemirror/lang-html";
 import { xml } from "@codemirror/lang-xml";
+import { ImagePreview } from "./ImagePreview";
 
 export type BodyFormat = "rendered" | "pretty" | "raw";
 
@@ -134,6 +135,19 @@ export class XmlRenderer extends ResponseRenderer {
   }
 }
 
+/**
+ * SVG: XML that also renders. As an <img> it runs no scripts and loads nothing from the network (SVG-as-image rules),
+ * so it needs none of the HTML frame's sanitizing.
+ */
+export class SvgRenderer extends XmlRenderer {
+  override accepts(type: string) { return type.includes("svg"); }
+
+  override render(source: string) {
+    const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(source)}`;
+    return <ImagePreview key={url} url={url} type="image/svg+xml" size={new TextEncoder().encode(source).length} />;
+  }
+}
+
 /** Anything else: shown as-is, so there is nothing to pick. */
 export class PlainRenderer extends ResponseRenderer {
   readonly label = "Text";
@@ -142,8 +156,8 @@ export class PlainRenderer extends ResponseRenderer {
   override get formats() { return []; }
 }
 
-// Order matters: application/xhtml+xml is HTML, not XML.
-const RENDERERS: ResponseRenderer[] = [new JsonRenderer(), new HtmlRenderer(), new XmlRenderer()];
+// Order matters: application/xhtml+xml is HTML, and image/svg+xml is SVG, not plain XML.
+const RENDERERS: ResponseRenderer[] = [new JsonRenderer(), new HtmlRenderer(), new SvgRenderer(), new XmlRenderer()];
 const PLAIN = new PlainRenderer();
 
 interface MarkupRules { html: boolean; void: Set<string>; verbatim: Set<string> }

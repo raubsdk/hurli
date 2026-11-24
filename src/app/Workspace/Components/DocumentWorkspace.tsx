@@ -2,13 +2,12 @@ import { useEffect, useState } from "react";
 import { useService, useSignal } from "@artisansdk/architect/react";
 import { useWorkbench } from "@artisansdk/workbench/react";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { FileCode2, Lock, Play, RefreshCw, Save, Square } from "lucide-react";
+import { FileCode2, Lock, Play, RefreshCw, Save, Search, Square } from "lucide-react";
 import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
 import { Collections } from "../../Collections/Collections";
 import { RenameField } from "../../Collections/Components/RenameField";
 import { DocumentController } from "../../Editor/DocumentController";
 import { RawHurlEditor } from "../../Editor/RawHurlEditor";
-import { MethodControl } from "../../Editor/MethodControl";
 import { Execution } from "../../Execution/Execution";
 import { ResponsePane } from "../../Execution/ResponsePane";
 
@@ -57,7 +56,10 @@ export function DocumentWorkspace({ document }: { document: DocumentController }
           <Lock size={12} aria-hidden="true" /> Read-only
         </span>}
         {dirty && <span className="text-xs text-muted">Unsaved changes</span>}
-        <button type="button" className="request-button ml-auto" disabled={!dirty || saving} aria-keyshortcuts="Meta+S Control+S" data-tooltip="Save current file (Cmd+S or Ctrl+S)" onClick={() => void collections.save(document)}>
+        <button type="button" className="collection-action ml-auto" aria-label="Find in request" aria-keyshortcuts="Meta+F Control+F" data-tooltip={`Find in request (${/Mac/.test(navigator.platform) ? "⌘F" : "Ctrl+F"})`} onClick={() => document.find()}>
+          <Search size={14} aria-hidden="true" />
+        </button>
+        <button type="button" className="request-button" disabled={!dirty || saving} aria-keyshortcuts="Meta+S Control+S" data-tooltip="Save current file (Cmd+S or Ctrl+S)" onClick={() => void collections.save(document)}>
           <Save size={14} aria-hidden="true" /> {saving ? "Saving…" : "Save"}
         </button>
         {active ? <button type="button" className="request-button" onClick={() => void execution.cancel()}>
@@ -70,7 +72,6 @@ export function DocumentWorkspace({ document }: { document: DocumentController }
         </button>}
       </header>
       {error && <p role="alert" className="border-b border-border px-4 py-2 text-sm">{error}</p>}
-      <MethodControl key={document.path} document={document} />
       <Group orientation="vertical" className="min-h-0 flex-1" id="request-response" defaultLayout={split.defaultLayout} onLayoutChanged={split.onLayoutChanged}>
         <Panel id="request-source" defaultSize="64%" minSize={80} className="flex min-h-0 flex-col">
           <RawHurlEditor document={document} />

@@ -27,3 +27,9 @@ test("a fragment without a doctype stays without one", () => {
   expect(html.startsWith("<html>")).toBe(true);
   expect(parse(html).head.firstElementChild?.getAttribute("http-equiv")).toBe("Content-Security-Policy");
 });
+
+test("SVG gets a Rendered view; other XML doesn't", async () => {
+  const { ResponseRenderer } = await import("../src/app/Execution/renderers");
+  expect(ResponseRenderer.for("image/svg+xml; charset=utf-8").formats.map(({ value }) => value)).toEqual(["rendered", "pretty", "raw"]);
+  expect(ResponseRenderer.for("application/xml").formats.map(({ value }) => value)).toEqual(["pretty", "raw"]);
+});
