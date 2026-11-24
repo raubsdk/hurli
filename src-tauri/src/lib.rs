@@ -37,6 +37,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             execution::run_hurl,
             execution::cancel_run,
+            execution::read_body,
+            execution::save_body,
+            execution::release_run,
             documents::save_document,
             documents::create_document,
             documents::move_document,
@@ -47,6 +50,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Hurli must initialize its desktop runtime")
         .run(|app, event| {
+            // Managed state isn't dropped on exit, so delete kept response bodies explicitly.
+            if let tauri::RunEvent::Exit = event
+                && let Ok(mut runs) = app.state::<execution::Runner>().runs.lock()
+            {
+                runs.clear();
+            }
             if let tauri::RunEvent::ExitRequested { api, .. } = event {
                 // Route OS/menu Quit through the same unsaved-document prompt as Close.
                 if let Some(window) = app.get_webview_window("main") {

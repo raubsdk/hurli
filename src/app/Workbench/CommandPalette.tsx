@@ -1,15 +1,26 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { ModalProps } from "@artisansdk/workbench";
+import type { Command, ModalProps } from "@artisansdk/workbench";
 import { useWorkbench } from "@artisansdk/workbench/react";
+import { useService, useSignal } from "@artisansdk/architect/react";
+import { Collections } from "../Collections/Collections";
 
 export function CommandPalette({ close }: ModalProps) {
   const workbench = useWorkbench();
+  const collections = useService(Collections);
+  const { recent, root } = useSignal(collections.state);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const listId = useId();
   const list = useRef<HTMLUListElement>(null);
   const needle = query.trim().toLowerCase();
-  const commands = workbench.commands().filter((command) =>
+  // Workbench commands are registered once at startup, so the recent folders, which change, are listed here instead.
+  const recentCommands: Command[] = recent.filter((folder) => folder !== root).map((folder) => ({
+    id: `recent:${folder}`,
+    label: `Open recent folder: ${folder.split(/[\\/]/).filter(Boolean).pop() || folder}`,
+    keywords: [folder, "folder", "collection"],
+    run: () => void collections.openFolder(folder).catch((error) => workbench.toast(error instanceof Error ? error.message : String(error), { variant: "negative" })),
+  }));
+  const commands = [...workbench.commands(), ...recentCommands].filter((command) =>
     [command.label, ...(command.keywords ?? [])].some((value) => value.toLowerCase().includes(needle)),
   );
 
@@ -17,9 +28,10 @@ export function CommandPalette({ close }: ModalProps) {
     list.current?.children[selected]?.scrollIntoView({ block: "nearest" });
   }, [selected]);
 
-  function run(id: string) {
+  function run(command: Command) {
     close();
-    workbench.runCommand(id);
+    if (workbench.getCommand(command.id)) workbench.runCommand(command.id);
+    else command.run?.();
   }
 
   return (
@@ -45,7 +57,7 @@ export function CommandPalette({ close }: ModalProps) {
             setSelected((value) => Math.max(0, Math.min(commands.length - 1, value + delta)));
           } else if (event.key === "Enter" && commands[selected]) {
             event.preventDefault();
-            run(commands[selected].id);
+            run(commands[selected]);
           }
         }}
       />
@@ -59,7 +71,7 @@ export function CommandPalette({ close }: ModalProps) {
             className="command-option"
             onPointerMove={() => setSelected(index)}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => run(command.id)}
+            onClick={() => run(command)}
           >
             {command.label}
           </li>

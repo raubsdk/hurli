@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useService } from "@artisansdk/architect/react";
 import { useWorkbench } from "@artisansdk/workbench/react";
-import { Collections, within } from "../Collections";
-import { Execution } from "../../Execution/Execution";
+import { Collections } from "../Collections";
 
 // Inline file or folder name editor: Enter or blur renames, Escape cancels. No border or focus ring; it should read as the name itself.
 export function RenameField({ path, name: current, directory = false, className = "", close }: { path: string; name: string; directory?: boolean; className?: string; close: () => void }) {
   const collections = useService(Collections);
-  const execution = useService(Execution);
   const workbench = useWorkbench();
   const [name, setName] = useState(current);
   const done = useRef(false);
@@ -24,9 +22,8 @@ export function RenameField({ path, name: current, directory = false, className 
     const trimmed = name.trim();
     if (!save || !trimmed || trimmed === current) return close();
     const filename = directory || trimmed.toLowerCase().endsWith(".hurl") ? trimmed : `${trimmed}.hurl`;
-    void collections.rename(path, filename).then(() => {
-      execution.state.update((state) => ({ ...state, results: Object.fromEntries(Object.entries(state.results).filter(([file]) => !within(file, path))) }));
-    }).catch((error) => workbench.toast(String(error), { variant: "negative" })).finally(close);
+    // Execution follows the open tabs, so a renamed file keeps its last result.
+    void collections.rename(path, filename).catch((error) => workbench.toast(String(error), { variant: "negative" })).finally(close);
   };
   return (
     <input

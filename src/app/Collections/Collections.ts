@@ -72,6 +72,7 @@ export class Collections {
   protected unwatch: UnwatchFn | null = null;
   protected disposed = false;
   protected confirmingClose = false;
+  protected untitledKeys = 0;
 
   public start(): void {
     this.disposed = false;
@@ -81,6 +82,7 @@ export class Collections {
     } catch {
       // No saved recents; the list starts empty.
     }
+    this.ensureTab();
     window.addEventListener("beforeunload", this.beforeUnload);
     if (!isTauri()) return;
     void getCurrentWindow().onCloseRequested(async (event) => {
@@ -126,6 +128,38 @@ export class Collections {
     return this.state.get().tabs.find((document) => document.path === path);
   }
 
+  /** Opens a new, empty, unsaved request: "Untitled", then "Untitled 2"… among the open tabs. */
+  public newRequest(): DocumentController {
+    const { tabs, root } = this.state.get();
+    const taken = new Set(tabs.filter((tab) => tab.untitled).map((tab) => tab.name));
+    let number = 1;
+    while (taken.has(number === 1 ? "Untitled" : `Untitled ${number}`)) number++;
+    // The key never repeats, so a closed request's results can't attach to a new one.
+    const document = new DocumentController(`untitled:${++this.untitledKeys}`, number === 1 ? "Untitled" : `Untitled ${number}`, "", this.parser);
+    document.untitled = true;
+    document.directory = root;
+    this.fileRequest++;
+    this.state.update((state) => ({ ...state, tabs: [...state.tabs, document], document, loadingFile: null, documentError: null }));
+    return document;
+  }
+
+  /** There is always a request to type into: an empty one replaces the last closed tab. */
+  protected ensureTab(): void {
+    if (!this.state.get().tabs.length) this.newRequest();
+  }
+
+  /** Moves a tab to `index` in the tab order, clamped to the ends. */
+  public moveTab(document: DocumentController, index: number): void {
+    this.state.update((state) => {
+      const from = state.tabs.indexOf(document);
+      const to = Math.max(0, Math.min(index, state.tabs.length - 1));
+      if (from < 0 || from === to) return state;
+      const tabs = state.tabs.filter((tab) => tab !== document);
+      tabs.splice(to, 0, document);
+      return { ...state, tabs };
+    });
+  }
+
   public activate(document: DocumentController): void {
     this.fileRequest++;
     this.state.update((state) => ({ ...state, document, loadingFile: null, documentError: null }));
@@ -142,11 +176,13 @@ export class Collections {
       const tabs = state.tabs.filter((tab) => tab !== document);
       return { ...state, tabs, document: state.document === document ? tabs[Math.min(index, tabs.length - 1)] ?? null : state.document };
     });
+    this.ensureTab();
     return true;
   }
 
   /** Saves, and on a disk conflict lets the user overwrite, reload the disk version, or keep editing. */
   public async save(document: DocumentController): Promise<void> {
+    if (document.untitled) return this.saveUntitled(document);
     if (await document.save() !== "conflict") return;
     const choice = await message(`“${document.name}” changed on disk after Hurli opened it. Overwrite it with your edits, or reload the disk version? Reloading can be undone with ${/Mac/.test(navigator.platform) ? "Cmd" : "Ctrl"}+Z.`, {
       title: "File changed on disk", kind: "warning", buttons: { yes: "Overwrite", no: "Reload from disk", cancel: "Keep editing" },
@@ -213,6 +249,7 @@ export class Collections {
       void this.labelMethods(entries);
       const files = entries.filter((entry) => !entry.isDirectory);
       if (files.length === 1 && !same) await this.openFile(files[0]);
+      this.ensureTab();
     } catch (error) {
       const text = reason(error).toLowerCase();
       if (path && /os error 2\b|not found|no such file/.test(text)) {
@@ -223,6 +260,25 @@ export class Collections {
       throw new Error("Could not open the folder. Check that it still exists and you have permission to read it.");
     } finally {
       this.state.update((state) => ({ ...state, opening: false }));
+    }
+  }
+
+  /** An untitled request's first save creates "untitled.hurl" (then "untitled 2.hurl"…) at the collection root. */
+  protected async saveUntitled(document: DocumentController): Promise<void> {
+    const root = this.state.get().root;
+    if (!root) {
+      document.persistence.set({ saving: false, error: "Open a folder to save this request. It’s saved at the folder’s top level." });
+      return;
+    }
+    if (!document.changes.get().dirty || document.persistence.get().saving) return;
+    try {
+      // ponytail: if the write fails, the empty file create_document made stays behind; delete it if that shows up.
+      const file = await this.createUnique(root, "untitled");
+      if (!await document.saveAs(file.path, file.name)) return;
+      this.state.update((state) => ({ ...state, tabs: [...state.tabs] })); // re-render the tab under its new name
+      await this.refreshDirectories();
+    } catch (error) {
+      document.persistence.set({ saving: false, error: reason(error) });
     }
   }
 
@@ -299,7 +355,12 @@ export class Collections {
       if (request !== this.fileRequest) return;
       const document = new DocumentController(entry.path, entry.name, source, this.parser);
       document.readOnly = info.readonly;
-      this.state.update((state) => ({ ...state, tabs: [...state.tabs, document], document, loadingFile: null }));
+      this.state.update((state) => {
+        // The lone empty Untitled the app starts with (see ensureTab) gives way to the first file opened.
+        const [only] = state.tabs;
+        const placeholder = state.tabs.length === 1 && only.untitled && only.state.doc.length === 0 ? only : null;
+        return { ...state, tabs: [...state.tabs.filter((tab) => tab !== placeholder), document], document, loadingFile: null };
+      });
     } catch (error) {
       if (request !== this.fileRequest) return;
       this.state.update((state) => ({
@@ -372,6 +433,7 @@ export class Collections {
           directories: Object.fromEntries(Object.entries(state.directories).filter(([folder]) => !within(folder, path)).map(([folder, entries]) => [folder, entries.filter((entry) => entry.path !== path)])),
         };
       });
+      this.ensureTab();
       return {
         commit: () => invoke("finish_delete", { id }),
         undo: async () => {

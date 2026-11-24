@@ -42,7 +42,9 @@ export function DocumentWorkspace({ document }: { document: DocumentController }
       <header className="flex min-h-12 items-center gap-3 border-b border-border px-4 text-sm">
         <FileCode2 size={16} aria-hidden="true" />
         <h1 className="flex min-w-0 font-medium">
-          {renaming ? <RenameField path={document.path} name={document.name} className="-mx-1 px-1 py-0.5 font-medium" close={() => setRenaming(false)} /> : (
+          {document.untitled ? (
+            <span className="min-w-0 truncate py-0.5" tabIndex={0} data-tooltip="Not saved yet. Saving creates it at the collection’s top level, where you can rename it">{document.name}</span>
+          ) : renaming ? <RenameField path={document.path} name={document.name} className="-mx-1 px-1 py-0.5 font-medium" close={() => setRenaming(false)} /> : (
             <button type="button" disabled={deleted} className={`-mx-1 min-w-0 truncate rounded px-1 py-0.5 text-left enabled:cursor-text enabled:hover:bg-[var(--selected)] ${deleted ? "text-muted line-through" : ""}`} data-tooltip={deleted ? `${document.path} (deleted)` : `${document.path}\nClick to rename`} onClick={() => setRenaming(true)}>
               {document.name}{deleted && <span className="sr-only"> (deleted)</span>}
             </button>

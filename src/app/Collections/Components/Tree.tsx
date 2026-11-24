@@ -1,12 +1,31 @@
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { DragDropProvider, useDroppable } from "@dnd-kit/react";
+import { Feedback, PointerActivationConstraints, PointerSensor } from "@dnd-kit/dom";
+import { pointerIntersection } from "@dnd-kit/collision";
 import { useService, useSignal } from "@artisansdk/architect/react";
 import { useWorkbench } from "@artisansdk/workbench/react";
 import { Button } from "../../../components/ui/button";
 import { Collapsible, CollapsibleContent } from "../../../components/ui/collapsible";
-import { ChevronRight, FilePlus2, Folder, FolderOpen, X } from "lucide-react";
+import { ChevronRight, FileCode2, FilePlus2, Folder, FolderOpen, X } from "lucide-react";
 import { FileContextMenu } from "./FileContextMenu";
-import { DraggableFileRow } from "./DraggableFileRow";
+import { DraggableFileRow, DragSource } from "./DraggableFileRow";
 import { Collections, within, type Entry } from "../Collections";
+
+// ponytail: pointer events (dnd-kit), because WKWebView never delivers HTML5 dragover/drop/dragend.
+// Mouse/touch only; add a "Move to…" context-menu item if keyboard moves are needed. Rows are buttons, which dnd-kit
+// won't drag from by default, so activation is allowed anywhere after 4px of movement.
+const sensors = [PointerSensor.configure({
+  activationConstraints: [new PointerActivationConstraints.Distance({ value: 4 })],
+  preventActivation: () => false,
+})];
+
+/** A drop region for `directory`. Folders nest, so the deepest region under the pointer wins (priority = depth). */
+function DropDir({ directory, depth, className, children }: { directory: string; depth: number; className?: string; children: ReactNode }) {
+  const { ref } = useDroppable({ id: useId(), data: { directory }, collisionPriority: depth, collisionDetector: pointerIntersection });
+  return <div ref={ref} className={className}>{children}</div>;
+}
+
+type Dragged = { entry: Entry; parent: string }; // a DragSource's data
 
 export function Tree() {
   const collections = useService(Collections);
@@ -23,8 +42,26 @@ export function Tree() {
   const expandTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverTarget = useRef<string | null>(null);
 
+  // FLIP: note where every row sits before the silhouette moves, then slide each from there to its new place.
+  const tree = useRef<HTMLDivElement>(null);
+  const before = useRef<Map<Element, number> | null>(null);
+  const rows = () => Array.from(tree.current?.querySelectorAll<HTMLElement>(".file-tree-silhouette, .file-tree-drag-source:not([data-dnd-placeholder], [data-dnd-dragging])") ?? []);
+  useLayoutEffect(() => {
+    const first = before.current;
+    before.current = null;
+    if (!first || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    for (const row of rows()) {
+      const top = first.get(row);
+      if (top === undefined) continue; // new rows (the silhouette in another list) fade in through CSS
+      row.getAnimations().forEach((animation) => animation.cancel()); // measure the real spot, not a mid-slide one
+      const delta = top - row.getBoundingClientRect().top;
+      if (delta) row.animate([{ transform: `translateY(${delta}px)` }, { transform: "none" }], { duration: 150, easing: "ease-out" });
+    }
+  }, [dropTarget]);
+
   function setTarget(directory: string | null) {
     if (hoverTarget.current === directory) return;
+    before.current = new Map(rows().map((row) => [row, row.getBoundingClientRect().top]));
     if (expandTimer.current !== null) clearTimeout(expandTimer.current);
     expandTimer.current = null;
     hoverTarget.current = directory;
@@ -37,10 +74,6 @@ export function Tree() {
     }
   }
   const clearHover = () => setTarget(null);
-  // Window listeners outlive the render that attached them; always call the latest setTarget.
-  const latestSetTarget = useRef(setTarget);
-  latestSetTarget.current = setTarget;
-  const cancelDrag = useRef<(() => void) | null>(null);
   const justDragged = useRef(false);
   const typed = useRef({ text: "", at: 0 });
   const toastError = (error: unknown) => workbench.toast(error instanceof Error ? error.message : String(error), { variant: "negative" });
@@ -74,75 +107,44 @@ export function Tree() {
     next?.focus();
   }
 
-  useEffect(() => {
-    cancelDrag.current?.();
-    clearHover();
-  }, [root]);
+  useEffect(clearHover, [root]);
   useEffect(() => () => {
-    cancelDrag.current?.();
     if (expandTimer.current !== null) clearTimeout(expandTimer.current);
   }, []);
 
-  // ponytail: pointer events instead of HTML5 drag-and-drop, which never delivers dragover/drop/dragend in Tauri's WKWebView.
-  // Mouse/touch only; add a "Move to…" context-menu item if keyboard moves are needed.
-  function startDrag(event: React.PointerEvent, { path, isDirectory }: Entry, parent: string) {
-    justDragged.current = false;
-    if (event.button !== 0 || moving) return;
-    const startX = event.clientX;
-    const startY = event.clientY;
-    let active = false;
-
-    const move = (pointer: PointerEvent) => {
-      if (!active) {
-        if (Math.hypot(pointer.clientX - startX, pointer.clientY - startY) < 4) return;
-        active = true;
-        justDragged.current = true;
-        setDragged({ path, parent, isDirectory });
-      }
-      pointer.preventDefault();
-      const directory = window.document.elementFromPoint(pointer.clientX, pointer.clientY)?.closest("[data-drop-dir]")?.getAttribute("data-drop-dir") ?? null;
-      latestSetTarget.current(directory && directory !== parent && !within(directory, path) ? directory : null); // a folder can't go inside itself
-    };
-    const finish = (drop: boolean) => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("keydown", key);
-      cancelDrag.current = null;
-      if (!active) return;
-      setTimeout(() => { justDragged.current = false; }); // after the row's onPress has been skipped
-      const directory = hoverTarget.current;
-      latestSetTarget.current(null);
-      if (!drop || !directory) return setDragged(null);
-      setMoving(true);
-      void collections.move(path, directory).catch((reason) => workbench.toast(String(reason), { variant: "negative" })).finally(() => { setMoving(false); setDragged(null); });
-    };
-    const up = () => finish(true);
-    const cancel = () => finish(false);
-    const key = (keyboard: KeyboardEvent) => { if (keyboard.key === "Escape") finish(false); };
-
-    cancelDrag.current = cancel;
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", cancel);
-    window.addEventListener("keydown", key);
+  // Where the item would land: the folder under the pointer, or where it already is when that folder is the item itself
+  // (or inside it) or the pointer is off the tree.
+  function targetOf(source: Dragged | undefined, directory: string | undefined) {
+    if (!source) return null;
+    return directory && !within(directory, source.entry.path) ? directory : source.parent;
   }
 
-  // Folders come first and each group is sorted by name, so the line marks where the item will land after the move.
-  function renderChildren(directory: string, items: Entry[]) {
+  function silhouette(indent = false) {
+    if (!dragged) return null;
+    const label = dragged.path.split(/[\\/]/).pop();
+    return (
+      <div key="drop-silhouette" className={`file-tree-button file-tree-silhouette${indent ? " ml-4" : ""}`} aria-hidden="true">
+        {dragged.isDirectory ? <><ChevronRight size={16} /><Folder size={16} /></> : <FileCode2 size={16} />}
+        <span className="min-w-0 truncate">{label}</span>
+      </div>
+    );
+  }
+
+  // Folders come first and each group is sorted by name, so the silhouette sits where the item will land after the move.
+  function renderChildren(directory: string, items: Entry[], depth: number) {
     // A new file stays at the bottom until it is named, then sorts normally.
     const ordered = untitled ? [...items.filter((entry) => entry.path !== untitled), ...items.filter((entry) => entry.path === untitled)] : items;
-    const nodes = ordered.map((entry) => renderEntry(entry, directory));
+    const nodes = ordered.map((entry) => renderEntry(entry, directory, depth));
     if (dragged && dropTarget === directory) {
       const filename = dragged.path.split(/[\\/]/).pop() ?? "";
       const index = items.findIndex((entry) => entry.isDirectory === dragged.isDirectory && entry.name.localeCompare(filename, undefined, { numeric: true }) > 0);
       const end = dragged.isDirectory ? items.filter((entry) => entry.isDirectory).length : items.length;
-      nodes.splice(index < 0 ? end : index, 0, <div key="drop-line" className="file-tree-drop-line" aria-hidden="true" />);
+      nodes.splice(index < 0 ? end : index, 0, silhouette()!);
     }
     return nodes;
   }
 
-  function renderEntry(entry: Entry, parent: string): ReactElement {
+  function renderEntry(entry: Entry, parent: string, depth: number): ReactElement {
     const children = directories[entry.path];
     if (entry.isDirectory) {
       const isOpen = expanded.includes(entry.path);
@@ -153,22 +155,21 @@ export function Tree() {
           onExpandedChange={(open) => { if (!justDragged.current) collections.setExpanded(entry.path, open); }}
         >
           <FileContextMenu entry={entry} disabled={moving}>
-            <div className="file-tree-drop-zone file-tree-drag-source" data-drop-dir={entry.path} data-dragging={dragged?.path === entry.path || undefined}
-              onPointerDownCapture={(event) => startDrag(event, entry, parent) /* capture: react-aria's Button stops pointerdown from bubbling */}>
+            <DropDir directory={entry.path} depth={depth + 1} className="file-tree-drop-zone"><DragSource entry={entry} parent={parent} disabled={moving}>
               <Button slot="trigger" data-tooltip={entry.name} data-path={entry.path} data-name={entry.name}>
                 <ChevronRight size={16} aria-hidden="true" className="file-tree-chevron" style={{ transform: isOpen ? "rotate(90deg)" : undefined }} />
                 <Folder size={16} aria-hidden="true" />
                 <span className="min-w-0 truncate">{entry.name}</span>
               </Button>
-            </div>
+            </DragSource></DropDir>
           </FileContextMenu>
-          {!isOpen && dragged && dropTarget === entry.path && <div className="file-tree-drop-line ml-4" aria-hidden="true" />}
+          {!isOpen && dropTarget === entry.path && silhouette(true)}
           <CollapsibleContent>
-            <div className="ml-4 flex min-w-0 flex-col" data-drop-dir={entry.path}>
-              {children && renderChildren(entry.path, children)}
+            <DropDir directory={entry.path} depth={depth + 1} className="ml-4 flex min-w-0 flex-col">
+              {children && renderChildren(entry.path, children, depth + 1)}
               {children?.length === 0 && <p className="px-2 py-2 text-xs text-muted">Empty folder</p>}
               {!children && !error && <p role="status" className="px-2 py-2 text-xs text-muted">Loading…</p>}
-            </div>
+            </DropDir>
           </CollapsibleContent>
         </Collapsible>
       );
@@ -178,9 +179,9 @@ export function Tree() {
         <DraggableFileRow
           entry={entry}
           method={methods[entry.path]}
+          parent={parent}
           isCurrent={document?.path === entry.path}
-          isDragging={dragged?.path === entry.path}
-          onPointerDown={(event) => startDrag(event, entry, parent)}
+          disabled={moving}
           onOpen={() => {
           if (justDragged.current) return;
           workbench.activate("requests");
@@ -192,8 +193,29 @@ export function Tree() {
   }
 
   return (
-    <div className="py-4 text-sm" data-tree-dragging={dragged ? true : undefined}>
-      <div className="file-tree-drop-zone flex min-w-0 items-center gap-2" data-drop-dir={root ?? undefined}>
+    <DragDropProvider
+      sensors={sensors}
+      // The silhouette replaces dnd-kit's placeholder (hidden in CSS), so there is no slot to animate the drop back to.
+      plugins={(defaults) => [...defaults, Feedback.configure({ dropAnimation: null })]}
+      onDragStart={({ operation: { source } }) => {
+        if (!source) return;
+        const { entry, parent } = source.data as Dragged;
+        justDragged.current = true;
+        setDragged({ path: entry.path, parent, isDirectory: entry.isDirectory });
+        setTarget(parent); // the silhouette starts in the item's own slot
+      }}
+      onDragOver={({ operation }) => setTarget(targetOf(operation.source?.data as Dragged | undefined, operation.target?.data.directory))}
+      onDragEnd={({ operation: { source }, canceled }) => {
+        setTimeout(() => { justDragged.current = false; }); // after the row's onPress has been skipped
+        const directory = hoverTarget.current; // where the silhouette was
+        clearHover();
+        if (canceled || !directory || !source || directory === (source.data as Dragged).parent) return setDragged(null);
+        setMoving(true);
+        void collections.move(String(source.id), directory).catch((reason) => workbench.toast(String(reason), { variant: "negative" })).finally(() => { setMoving(false); setDragged(null); });
+      }}
+    >
+    <div ref={tree} className="py-4 text-sm" data-tree-dragging={dragged ? true : undefined}>
+      <DropDir directory={root ?? ""} depth={0} className="file-tree-drop-zone flex min-w-0 items-center gap-2">
         <p className="min-w-0 flex-1 truncate font-medium" tabIndex={root ? 0 : undefined} data-tooltip={root ?? undefined} data-tooltip-place="bottom">{name ?? "No collection open"}</p>
         {root && <button type="button" className="collection-action" data-tooltip="New file" aria-label="New file" disabled={creating || opening} onClick={() => {
           setCreating(true);
@@ -204,7 +226,7 @@ export function Tree() {
         }}>
           <FilePlus2 size={16} aria-hidden="true" />
         </button>}
-      </div>
+      </DropDir>
       {!root && <button type="button" className="folder-button mt-3" onClick={() => void collections.openFolder().catch(toastError)} disabled={opening}>
         <FolderOpen size={16} aria-hidden="true" />
         {opening ? "Opening…" : "Open folder"}
@@ -232,10 +254,13 @@ export function Tree() {
         </section>
       )}
       {root && (
-        <nav aria-label="Collection files" className="mt-4 flex min-w-0 flex-col" data-drop-dir={root} onKeyDown={navigate}>
-          {entries.length ? renderChildren(root, entries) : <p className="py-4 text-muted">No Hurl files in this folder.</p>}
+        <nav aria-label="Collection files" className="mt-4" onKeyDown={navigate}>
+          <DropDir directory={root} depth={0} className="flex min-w-0 flex-col">
+            {entries.length ? renderChildren(root, entries, 0) : <p className="py-4 text-muted">No Hurl files in this folder.</p>}
+          </DropDir>
         </nav>
       )}
     </div>
+    </DragDropProvider>
   );
 }

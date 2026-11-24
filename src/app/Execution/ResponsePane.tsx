@@ -1,13 +1,38 @@
-import { useEffect, useMemo, useState } from "react";
-import { Maximize2, Minimize2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { ChevronRight, Copy, Download, Maximize2, Minimize2, Search, WrapText } from "lucide-react";
+import { openSearchPanel } from "@codemirror/search";
+import type { EditorView } from "@codemirror/view";
 import { useService, useSignal } from "@artisansdk/architect/react";
+import { useWorkbench } from "@artisansdk/workbench/react";
+import { invoke } from "@tauri-apps/api/core";
 import { DocumentController } from "../Editor/DocumentController";
 import { Execution } from "./Execution";
 import { Select } from "../../components/ui/select";
+import { Collapsible, CollapsibleContent } from "../../components/ui/collapsible";
+import { Button as AriaButton } from "react-aria-components";
 import { ResponseRenderer, type BodyFormat } from "./renderers";
+import { BodyViewer } from "./BodyViewer";
+import { IMAGE_LIMIT, VIEW_LIMIT, formatBytes, useBody, useImage } from "./useBody";
+import { ImagePreview } from "./ImagePreview";
+import { Outcome } from "./Outcome";
+import { Timing } from "./Timing";
+
+/** Pretty-printing runs in the page; past this size it would stall the UI, so Raw is shown instead. */
+const PRETTY_LIMIT = 8 * 1024 * 1024;
+
+/** A filename for Save body: the URL's last path segment, given an extension from the Content-Type when it has none. */
+function suggestedName(url: string, contentType: string): string {
+  let name = "response";
+  try { name = decodeURIComponent(new URL(url).pathname.split("/").pop() || "") || name; } catch { /* keep the default */ }
+  if (name.includes(".")) return name;
+  const extension = [["json", "json"], ["html", "html"], ["xml", "xml"], ["text/plain", "txt"], ["csv", "csv"]].find(([match]) => contentType.includes(match))?.[1];
+  return extension ? `${name}.${extension}` : name;
+}
 
 export function ResponsePane({ document }: { document: DocumentController }) {
   const execution = useService(Execution);
+  const workbench = useWorkbench();
   const { active, results } = useSignal(execution.state);
   const { version } = useSignal(document.changes);
   const record = results[document.path];
@@ -15,63 +40,145 @@ export function ResponsePane({ document }: { document: DocumentController }) {
   const [view, setView] = useState("body");
   const [format, setFormat] = useState<BodyFormat>("rendered");
   const [expanded, setExpanded] = useState(false);
+  const [wrap, setWrap] = useState(true);
+  // A view transition morphs the pane between its slot and the window, crossfading snapshots of the two layouts, so
+  // nothing reflows or stretches mid-animation. Timing and anchoring live in App.css (::view-transition-*(response-pane)).
+  function toggle(next: boolean) {
+    const page = window.document; // `document` here is the request
+    if (!("startViewTransition" in page) || matchMedia("(prefers-reduced-motion: reduce)").matches) return setExpanded(next);
+    page.startViewTransition(() => flushSync(() => setExpanded(next)));
+  }
   useEffect(() => {
     if (!expanded) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setExpanded(false); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") toggle(false); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [expanded]);
   const running = active?.path === document.path;
   const calls = record?.result?.entries.flatMap((entry) => entry.calls.map((call, index) => ({ ...call, entry, index }))) ?? [];
-  const call = calls[Math.min(selected, calls.length - 1)];
+  const position = Math.min(selected, calls.length - 1);
+  const call = calls[position];
   const response = call?.response;
-  const preview = response?.preview ?? null;
-  const renderer = ResponseRenderer.for(preview === null ? undefined : [...(response?.headers ?? [])].reverse().find((header) => header.name.toLowerCase() === "content-type")?.value);
-  const formats = preview === null ? [] : renderer.formats;
+  const body = useBody(record?.id, response);
+  const contentType = [...(response?.headers ?? [])].reverse().find((header) => header.name.toLowerCase() === "content-type")?.value ?? "";
+  const renderer = ResponseRenderer.for(contentType);
+  const image = useImage(record?.id, response, contentType, body.binary);
+  const imageType = contentType.split(";")[0].trim().toLowerCase();
+  const viewer = useRef<EditorView | null>(null);
+  const text = !body.binary && body.complete;
+  const formats = body.binary ? [] : renderer.formats;
   // The choice carries across responses when it applies; otherwise fall back to the renderer's first option.
   const shown = formats.some((option) => option.value === format) ? format : formats[0]?.value ?? "raw";
-  const body = useMemo(() => {
-    if (preview === null || shown === "rendered") return preview;
-    return shown === "pretty" ? renderer.pretty(preview) ?? renderer.raw(preview) : renderer.raw(preview);
-  }, [preview, renderer, shown]);
+  // Pretty and Rendered need the whole body; until it's in, or when it's too large to format, show Raw.
+  const effective = shown !== "raw" && (!body.complete || body.text.length > PRETTY_LIMIT) ? "raw" : shown;
+  const pretty = useMemo(() => effective === "pretty" ? renderer.pretty(body.text) : null, [effective, renderer, body.text]);
+  // Rendering reparses the page, so do it once per body rather than on every toolbar change.
+  const rendered = useMemo(() => effective === "rendered" && renderer.render ? renderer.render(body.text) : null, [effective, renderer, body.text]);
+  // The text viewer is on screen, so its find panel can open.
+  const searchable = !body.binary && !!response?.body && response.size > 0 && body.loaded > 0 && !rendered;
+  const find = () => {
+    if (!viewer.current) return;
+    viewer.current.focus();
+    openSearchPanel(viewer.current);
+  };
+
+  async function save() {
+    if (!record || !response?.body) return;
+    try {
+      if (await invoke<boolean>("save_body", { run: record.id, body: response.body, name: suggestedName(call.request.url, contentType.toLowerCase()) })) {
+        workbench.toast("Response body saved.", { variant: "positive" });
+      }
+    } catch (error) {
+      workbench.toast(String(error), { variant: "negative" });
+    }
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(body.text);
+      workbench.toast("Response body copied.", { variant: "positive" });
+    } catch {
+      workbench.toast("Could not copy the response body. Save it instead.", { variant: "negative" });
+    }
+  }
 
   return (
-    <section className="response-pane" aria-label="Response" aria-busy={running} data-expanded={expanded || undefined}>
+    <section className="response-pane" aria-label="Response" aria-busy={running || (!!response && !body.done)} data-expanded={expanded || undefined}>
       <header className="response-toolbar">
         <h2 className="font-medium">Response</h2>
-        {response && <span className="font-mono text-xs">{response.status} · {call.entry.time} ms · {response.size.toLocaleString()} B</span>}
+        {response && <span className="font-mono text-xs">{response.status} · {call.entry.time} ms · {formatBytes(response.size)}</span>}
         {running && <span role="status" className="text-xs text-muted">Sending…</span>}
-        {record?.result && <span className="text-xs text-muted" role="status">{record.result.success ? "Completed" : "Failed"}</span>}
+        {record?.result?.success && <span className="text-xs text-muted" role="status">Passed</span>}
         {record && !running && record.version !== version && <span className="text-xs text-muted">Source changed since this run</span>}
         {calls.length > 1 && (
-          <select aria-label="Response entry" data-tooltip="Response entry" value={Math.min(selected, calls.length - 1)} onChange={(event) => setSelected(Number(event.target.value))}>
+          <select aria-label="Response entry" data-tooltip="Response entry" value={position} onChange={(event) => setSelected(Number(event.target.value))}>
             {calls.map((item, index) => <option key={index} value={index}>Entry {item.entry.index}, call {item.index + 1} · {item.response.status}</option>)}
           </select>
         )}
         {view === "body" && formats.length > 0 && <Select aria-label="Body formatting" value={shown} onChange={setFormat} options={formats} />}
         {response && <Select className="ml-auto" aria-label="Response view" value={view} onChange={setView} options={[
-          { value: "body", label: "Body" }, { value: "headers", label: "Headers" }, { value: "tests", label: "Tests" },
+          { value: "body", label: "Body" }, { value: "headers", label: "Headers" }, { value: "timing", label: "Timing" }, { value: "tests", label: "Tests" },
         ]} />}
-        <button type="button" className={`collection-action ${response ? "" : "ml-auto"}`} aria-pressed={expanded} aria-label={expanded ? "Restore response panel" : "Expand response panel"} data-tooltip={expanded ? "Restore (Esc)" : "Expand"} onClick={() => setExpanded(!expanded)}>
+        {view === "body" && response?.body && <>
+          <button type="button" className="collection-action" aria-label="Find in response" aria-keyshortcuts="Meta+F Control+F" data-tooltip={searchable ? `Find in response (${/Mac/.test(navigator.platform) ? "⌘F" : "Ctrl+F"})` : "Find is available for text responses"} disabled={!searchable} onClick={find}>
+            <Search size={14} aria-hidden="true" />
+          </button>
+          <button type="button" className="collection-action" aria-pressed={wrap} aria-label="Wrap lines" data-tooltip={wrap ? "Don’t wrap lines" : "Wrap lines"} disabled={!text} onClick={() => setWrap(!wrap)}>
+            <WrapText size={14} aria-hidden="true" />
+          </button>
+          <button type="button" className="collection-action" aria-label="Copy body" data-tooltip={text ? "Copy body" : body.binary ? "Binary bodies can’t be copied. Save instead" : body.done ? "Too large to copy. Save instead" : "Available once the whole body has loaded"} disabled={!text} onClick={() => void copy()}>
+            <Copy size={14} aria-hidden="true" />
+          </button>
+          <button type="button" className="collection-action" aria-label="Save body" data-tooltip="Save body to a file" onClick={() => void save()}>
+            <Download size={14} aria-hidden="true" />
+          </button>
+        </>}
+        <button type="button" className={`collection-action ${response ? "" : "ml-auto"}`} aria-pressed={expanded} aria-label={expanded ? "Restore response panel" : "Expand response panel"} data-tooltip={expanded ? "Restore (Esc)" : "Expand"} onClick={() => toggle(!expanded)}>
           {expanded ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
         </button>
       </header>
       <div className="response-content">
-        {record?.error && <p role="alert" className="px-4 py-3 text-sm">{record.error}</p>}
-        {record?.result?.diagnostics && <details className="response-diagnostics" open={!record.result.success}>
-          <summary>Run details{record.result.exitCode !== null && ` · exit ${record.result.exitCode}`}</summary>
-          <pre>{record.result.diagnostics}</pre>
-        </details>}
+        {record && !running && <Outcome record={record} onShowTests={() => setView("tests")} />}
+        {running && record?.error && <p role="alert" className="px-4 py-3 text-sm">{record.error}</p>}
+        {/* A disclosure, not <details>: WKWebView can't animate <details> to its auto height. Keyed so each run starts open only on failure. */}
+        {record?.result?.diagnostics && <Collapsible key={record.id} className="response-diagnostics" defaultExpanded={!record.result.success}>
+          {({ isExpanded }) => <>
+            <AriaButton slot="trigger" className="response-diagnostics-trigger">
+              <ChevronRight size={14} aria-hidden="true" className="file-tree-chevron" style={{ transform: isExpanded ? "rotate(90deg)" : undefined }} />
+              Run details{record.result!.exitCode !== null && ` · exit ${record.result!.exitCode}`}
+            </AriaButton>
+            <CollapsibleContent><pre>{record.result!.diagnostics}</pre></CollapsibleContent>
+          </>}
+        </Collapsible>}
         {response ? <>
-          {view === "body" && (response.binary
-            ? <p className="px-4 py-3 text-sm text-muted">Binary response · {response.size.toLocaleString()} bytes. Preview unavailable.</p>
-            : shown === "rendered" && preview !== null && renderer.render
-              ? renderer.render(preview)
-              : <pre className="response-body">{body || (response.size === 0 ? "Empty response body" : "Preview unavailable")}</pre>)}
-          {view === "body" && response.truncated && <p className="px-4 py-2 text-xs text-muted">Preview clipped. This sprint shows up to 256 KB per response and 1 MB per run.</p>}
+          {view === "body" && <>
+            {body.error && <p role="alert" className="px-4 py-3 text-sm">{body.error}</p>}
+            {body.binary
+              ? image.url
+                ? <ImagePreview key={image.url} url={image.url} type={imageType} size={response.size} />
+                : imageType.startsWith("image/") && response.size <= IMAGE_LIMIT && !image.error
+                  ? <p role="status" className="px-4 py-3 text-sm text-muted">Loading image…</p>
+                  : <p className="px-4 py-3 text-sm text-muted">
+                    {imageType.startsWith("image/") && response.size > IMAGE_LIMIT ? `Image too large to preview (over ${formatBytes(IMAGE_LIMIT)})` : "Binary response"} · {formatBytes(response.size)}{contentType && ` · ${contentType}`}. Save the body to open it in another app.
+                  </p>
+              : !response.body || response.size === 0
+                ? <p className="px-4 py-3 text-sm text-muted">Empty response body</p>
+                : body.loaded === 0 && !body.error
+                  ? <p role="status" className="px-4 py-3 text-sm text-muted">Loading body…</p>
+                  : rendered
+                    ? rendered
+                    : <BodyViewer viewRef={viewer} key={`${record!.id}:${position}:${effective}`} text={effective === "pretty" ? pretty ?? body.text : body.text} wrap={wrap} />}
+            {!body.binary && body.done && !body.complete && !body.error && <p className="border-t border-border px-4 py-2 text-xs text-muted">
+              Showing the first {formatBytes(VIEW_LIMIT)} of {formatBytes(response.size)}. Save the body to keep all of it.
+            </p>}
+            {shown !== "raw" && body.complete && body.text.length > PRETTY_LIMIT && <p className="border-t border-border px-4 py-2 text-xs text-muted">
+              Too large to format here, so it’s shown raw.
+            </p>}
+          </>}
           {view === "headers" && <table className="response-headers"><thead><tr><th scope="col">Name</th><th scope="col">Value</th></tr></thead><tbody>
             {response.headers.map((header, index) => <tr key={index}><th scope="row">{header.name}</th><td>{header.value}</td></tr>)}
           </tbody></table>}
+          {view === "timing" && <Timing timings={call.timings} />}
           {view === "tests" && (call.entry.asserts.length ? <ul className="px-4 py-3 text-sm">
             {call.entry.asserts.map((assertion, index) => <li key={index} className="mb-2 whitespace-pre-wrap">{assertion.success ? "Passed" : "Failed"} · line {assertion.line}{assertion.message && ` — ${assertion.message}`}</li>)}
           </ul> : <p className="px-4 py-3 text-sm text-muted">No assertions reported for this entry.</p>)}

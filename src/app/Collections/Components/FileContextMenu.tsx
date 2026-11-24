@@ -3,7 +3,7 @@ import { Menu, MenuItem, Popover } from "react-aria-components";
 import { useService, useSignal } from "@artisansdk/architect/react";
 import { useWorkbench } from "@artisansdk/workbench/react";
 import { Copy, FileCode2, Folder, Play, Pencil, Trash2 } from "lucide-react";
-import { Collections, within, type Entry } from "../Collections";
+import { Collections, type Entry } from "../Collections";
 import { Execution } from "../../Execution/Execution";
 import { RenameField } from "./RenameField";
 
@@ -29,7 +29,6 @@ export function FileContextMenu({ entry, children, disabled, startRenaming = fal
       const deletion = await collections.delete(entry.path);
       let settled = false;
       let undoing = false;
-      const forgetResult = () => execution.state.update((state) => ({ ...state, results: Object.fromEntries(Object.entries(state.results).filter(([file]) => !within(file, entry.path))) }));
       const undo = async () => {
         if (settled || undoing) return;
         undoing = true;
@@ -52,7 +51,6 @@ export function FileContextMenu({ entry, children, disabled, startRenaming = fal
         if (settled || undoing) return;
         settled = true;
         workbench.dismissToast(toast);
-        forgetResult();
         void deletion.commit().catch((error) => workbench.toast(String(error), { variant: "negative" }));
       }, 8000);
     } catch (error) {

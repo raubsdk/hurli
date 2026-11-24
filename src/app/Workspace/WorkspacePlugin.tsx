@@ -14,7 +14,7 @@ import { Execution } from "../Execution/Execution";
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** Cmd (macOS) or Ctrl (elsewhere) + key, mapped to the command it runs. */
-const shortcuts: Record<string, string> = { o: "file.open", s: "file.save", w: "tab.close", f: "editor.find", enter: "request.send" };
+const shortcuts: Record<string, string> = { n: "request.new", o: "file.open", s: "file.save", w: "tab.close", f: "editor.find", enter: "request.send" };
 
 export class WorkspacePlugin extends Plugin {
   public readonly id = "hurli.workspace";
@@ -64,6 +64,7 @@ export class WorkspacePlugin extends Plugin {
       },
     });
     const active = () => this.collections.state.get().document;
+    workbench.command({ id: "request.new", label: "New request", keywords: ["untitled", "tab", "file"], run: () => { workbench.activate("requests"); this.collections.newRequest(); } });
     workbench.command({ id: "file.open", label: "Open folder…", keywords: ["collection", "directory"], run: () => void this.collections.openFolder().catch((error) => workbench.toast(error instanceof Error ? error.message : String(error), { variant: "negative" })) });
     workbench.command({ id: "file.save", label: "Save file", run: () => { const document = active(); if (document) void this.collections.save(document); } });
     workbench.command({ id: "tab.close", label: "Close tab", keywords: ["file"], run: () => { const document = active(); if (document) void this.collections.close(document); } });
@@ -109,6 +110,8 @@ export class WorkspacePlugin extends Plugin {
       if (!(isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey || event.isComposing) return;
       const command = shortcuts[event.key.toLowerCase()];
       if (!command || workbench.activeModalId) return;
+      // Find inside the response viewer searches the response, through CodeMirror's own keymap.
+      if (command === "editor.find" && event.target instanceof Element && event.target.closest(".response-viewer")) return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) workbench.runCommand(command);
@@ -128,6 +131,7 @@ export class WorkspacePlugin extends Plugin {
       items: [
         { text: "Hurli", items: [{ item: { About: null } }, { item: "Separator" }, { item: "Services" }, { item: "Separator" }, { item: "Hide" }, { item: "HideOthers" }, { item: "ShowAll" }, { item: "Separator" }, { item: "Quit" }] },
         { text: "File", items: [
+          { text: "New Request", accelerator: "Cmd+N", action: run("request.new") },
           { text: "Open Folder…", accelerator: "Cmd+O", action: run("file.open") },
           { text: "Save", accelerator: "Cmd+S", action: run("file.save") },
           { item: "Separator" },

@@ -1,6 +1,6 @@
 import { Signal } from "@artisansdk/architect";
 import { EditorState, type Text, type TransactionSpec } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorView, placeholder } from "@codemirror/view";
 import { openSearchPanel, search } from "@codemirror/search";
 import { basicSetup } from "codemirror";
 import { hurlHighlighting } from "./HurlHighlighting";
@@ -9,7 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { readFile } from "@tauri-apps/plugin-fs";
 
 /** Search sits at the top, nearest the tabs and toolbar, and speaks in Hurli's sentence case. Styling lives in App.css. */
-const searchPanel = [
+export const searchPanel = [
   search({ top: true }),
   EditorState.phrases.of({
     "Find": "Find",
@@ -41,6 +41,10 @@ export class DocumentController {
 
   /** The file was read-only when opened. Editing and sending still work; saving is refused by Rust. */
   public readOnly = false;
+  /** A new request with no file yet; `path` is only a tab key. Saving creates its file (see `saveAs`). */
+  public untitled = false;
+  /** Where an untitled request runs, so referenced files resolve: the collection root, or null for a scratch folder. */
+  public directory: string | null = null;
 
   public constructor(public path: string, public name: string, source: string, parser?: HurlParser) {
     this.state = EditorState.create({
@@ -49,6 +53,7 @@ export class DocumentController {
         basicSetup,
         searchPanel,
         parser ? hurlHighlighting(parser) : [],
+        placeholder("GET https://example.com"),
         EditorState.languageData.of(() => [{ commentTokens: { line: "#" } }]),
         // Uniform CRLF uses CodeMirror's separator. Mixed endings retain literal CR
         // characters so opening or changing a method never rewrites other lines.
@@ -95,7 +100,7 @@ export class DocumentController {
   }
 
   public async checkDisk(): Promise<void> {
-    if (this.moving || this.persistence.get().saving) return;
+    if (this.untitled || this.moving || this.persistence.get().saving) return;
     let bytes: Uint8Array;
     try {
       bytes = await readFile(this.path);
@@ -124,6 +129,30 @@ export class DocumentController {
     this.external.set(null);
     this.changes.update((value) => ({ ...value, dirty: false }));
     this.persistence.update((value) => ({ ...value, error: null }));
+  }
+
+  /** First save of an untitled request into a new, empty file (from create_document). The tab becomes that file. */
+  public async saveAs(path: string, name: string): Promise<boolean> {
+    if (this.persistence.get().saving) return false;
+    const saved = this.state;
+    const source = saved.sliceDoc();
+    this.persistence.set({ saving: true, error: null });
+    try {
+      await invoke("save_document", { path, source, expectedSource: "" });
+      this.path = path;
+      this.name = name;
+      this.untitled = false;
+      this.directory = null;
+      this.savedSource = source;
+      this.original = saved.doc;
+      this.changes.update((value) => ({ ...value, dirty: !this.state.doc.eq(this.original) }));
+      return true;
+    } catch (error) {
+      this.persistence.set({ saving: true, error: error instanceof Error ? error.message : String(error) });
+      return false;
+    } finally {
+      this.persistence.update((value) => ({ ...value, saving: false }));
+    }
   }
 
   /**

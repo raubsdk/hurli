@@ -2,11 +2,11 @@
 
 use std::fs::File;
 use std::io::Read;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// A run result with bounded inline previews for the first sprint.
+/// A run result. Bodies stay in the run's report folder; the UI reads them with `read_body`.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunResult {
@@ -14,6 +14,45 @@ pub struct RunResult {
     pub exit_code: Option<i32>,
     pub diagnostics: String,
     pub entries: Vec<Entry>,
+    /// Why the run failed; None when it passed.
+    pub failure: Option<Failure>,
+}
+
+/// A failed run's cause, from the engine's exit code and the curl error code in its diagnostics.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Failure {
+    /// syntax, assertion, timeout, tls, connection, dns, runtime or engine.
+    pub kind: &'static str,
+    /// The source line Hurl points at, when it names one.
+    pub line: Option<usize>,
+}
+
+/// Classifies a finished engine. Observed against Hurl 8.1.0: exit 2 is a parse error, 4 an assertion failure and
+/// 3 a runtime error whose diagnostics carry libcurl's code, e.g. "(7) Failed to connect…" or "(28) Operation timed out…".
+pub fn classify(formatter: bool, code: Option<i32>, diagnostics: &str) -> Option<Failure> {
+    if code == Some(0) {
+        return None;
+    }
+    // "  --> -:4:5" names the source line; the source arrives on stdin, hence "-".
+    let line = diagnostics.lines().find_map(|text| text.trim_start().strip_prefix("--> -:")?.split(':').next()?.parse().ok());
+    let curl = diagnostics.lines().filter(|text| text.trim_start().starts_with('|')).find_map(|text| {
+        let (_, rest) = text.split_once('(')?;
+        let (number, after) = rest.split_once(')')?;
+        if after.starts_with(' ') { number.parse::<u32>().ok() } else { None }
+    });
+    let kind = match (formatter, code) {
+        (true, _) | (false, Some(2)) => "syntax",
+        (false, Some(4)) => "assertion",
+        (false, Some(3)) => match curl {
+            Some(28) => "timeout",
+            Some(5 | 6) => "dns",
+            Some(7) => "connection",
+            Some(35 | 51 | 53 | 54 | 58 | 59 | 60 | 64 | 66 | 77 | 80 | 82 | 83 | 90 | 91 | 98) => "tls",
+            _ => "runtime", // captures, filters, missing files and other non-transfer errors
+        },
+        _ => "engine",
+    };
+    Some(Failure { kind, line })
 }
 
 /// One Hurl entry; redirects remain separate calls within it.
@@ -31,6 +70,19 @@ pub struct Entry {
 pub struct Call {
     pub request: Request,
     pub response: Response,
+    pub timings: Option<Timings>,
+}
+
+/// libcurl's phase marks for one call: cumulative microseconds from its start. `app_connect` is 0 without TLS.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct Timings {
+    pub name_lookup: u64,
+    pub connect: u64,
+    pub app_connect: u64,
+    pub pre_transfer: u64,
+    pub start_transfer: u64,
+    pub total: u64,
 }
 
 /// Request identity supplied by Hurl.
@@ -47,21 +99,15 @@ pub struct Header {
     pub value: String,
 }
 
-/// Response metadata and an optional bounded text preview.
+/// Response metadata. `body` is the body file's path inside the run's report folder, as Hurl wrote it.
 #[derive(Deserialize, Serialize)]
 pub struct Response {
     pub status: u32,
     pub headers: Vec<Header>,
-    #[serde(skip_serializing)]
     pub body: Option<String>,
     #[serde(skip_deserializing)]
-    pub preview: Option<String>,
-    #[serde(skip_deserializing)]
-    pub formatted: Option<String>,
-    #[serde(skip_deserializing)]
     pub size: u64,
-    #[serde(skip_deserializing)]
-    pub truncated: bool,
+    /// The start of the body isn't UTF-8 text. The UI also checks the rest as it reads.
     #[serde(skip_deserializing)]
     pub binary: bool,
 }
@@ -80,7 +126,21 @@ pub struct Report {
     pub entries: Vec<Entry>,
 }
 
-/// Load a report and bound the total body preview bytes passed through IPC.
+/// Resolves a body path from the report strictly inside the report folder.
+pub fn body_path(directory: &Path, relative: &str) -> Result<PathBuf, String> {
+    let base = directory.canonicalize().map_err(|e| e.to_string())?;
+    let relative = Path::new(relative);
+    if relative.is_absolute() || relative.components().any(|part| !matches!(part, Component::Normal(_))) {
+        return Err("Hurl returned an invalid response path.".into());
+    }
+    let path = base.join(relative).canonicalize().map_err(|e| e.to_string())?;
+    if !path.starts_with(&base) {
+        return Err("Hurl returned a response outside its report directory.".into());
+    }
+    Ok(path)
+}
+
+/// Load a report's metadata. Bodies are not read beyond a short sniff, whatever their size.
 pub fn read(directory: &Path) -> Result<Vec<Entry>, String> {
     let path = directory.join("report.json");
     if !path.exists() {
@@ -93,7 +153,8 @@ pub fn read(directory: &Path) -> Result<Vec<Entry>, String> {
         .read_to_end(&mut json)
         .map_err(|e| e.to_string())?;
     if json.len() > 4 * 1024 * 1024 {
-        return Err("The response report exceeds the 4 MB Sprint 0 limit.".into());
+        // ponytail: metadata only (headers, asserts); bodies are separate files. Raise if a huge workflow hits it.
+        return Err("Hurl's report metadata exceeds 4 MB.".into());
     }
     let reports: Vec<Report> =
         serde_json::from_slice(&json).map_err(|e| format!("Could not read Hurl's report: {e}"))?;
@@ -101,57 +162,16 @@ pub fn read(directory: &Path) -> Result<Vec<Entry>, String> {
         .into_iter()
         .flat_map(|report| report.entries)
         .collect();
-    let base = directory.canonicalize().map_err(|e| e.to_string())?;
-    let mut remaining = 1024 * 1024;
-    let mut formatting_remaining = 1024 * 1024;
     for entry in &mut entries {
         for call in &mut entry.calls {
             let response = &mut call.response;
             let Some(body) = &response.body else { continue };
-            let relative = Path::new(body);
-            if relative.is_absolute()
-                || relative
-                    .components()
-                    .any(|part| !matches!(part, Component::Normal(_)))
-            {
-                return Err("Hurl returned an invalid response path.".into());
-            }
-            let path = base
-                .join(relative)
-                .canonicalize()
-                .map_err(|e| e.to_string())?;
-            if !path.starts_with(&base) {
-                return Err("Hurl returned a response outside its report directory.".into());
-            }
-            let file = File::open(path).map_err(|e| e.to_string())?;
+            let file = File::open(body_path(directory, body)?).map_err(|e| e.to_string())?;
             response.size = file.metadata().map_err(|e| e.to_string())?.len();
-            let limit = remaining.min(256 * 1024);
-            let mut bytes = Vec::new();
-            file.take(limit as u64)
-                .read_to_end(&mut bytes)
-                .map_err(|e| e.to_string())?;
-            remaining -= bytes.len();
-            response.truncated = response.size > bytes.len() as u64;
-            // Only allow an incomplete UTF-8 code point at a clipped preview boundary.
-            let valid = match std::str::from_utf8(&bytes) {
-                Ok(_) => Some(bytes.len()),
-                Err(e) if response.truncated && e.error_len().is_none() => Some(e.valid_up_to()),
-                Err(_) => None,
-            };
-            response.binary = valid.is_none() || bytes.contains(&0);
-            if !response.binary {
-                response.preview =
-                    Some(String::from_utf8_lossy(&bytes[..valid.unwrap_or(0)]).into_owned());
-                // Only format complete JSON. Keep the original preview available as Raw.
-                if !response.truncated
-                    && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes)
-                    && let Ok(formatted) = serde_json::to_string_pretty(&value)
-                    && formatted.len() <= formatting_remaining
-                {
-                    formatting_remaining -= formatted.len();
-                    response.formatted = Some(formatted);
-                }
-            }
+            let mut start = Vec::new();
+            file.take(64 * 1024).read_to_end(&mut start).map_err(|e| e.to_string())?;
+            // An incomplete code point at the end of the sniff is text cut short, not binary.
+            response.binary = start.contains(&0) || std::str::from_utf8(&start).is_err_and(|e| e.error_len().is_some());
         }
     }
     Ok(entries)
@@ -177,7 +197,24 @@ pub mod tests {
         serde_json::json!({
             "request": { "method": "GET", "url": "http://localhost/" },
             "response": { "status": status, "headers": headers, "body": body },
+            "timings": { "begin_call": "2026-11-23T22:40:30.431135Z", "end_call": "2026-11-23T22:40:30.432310Z", "name_lookup": 75, "connect": 341, "app_connect": 0, "pre_transfer": 413, "start_transfer": 1140, "total": 1147 },
         })
+    }
+
+    #[test]
+    pub fn classifies_failures_from_exit_codes_and_curl_codes() {
+        // Diagnostics as Hurl 8.1.0 prints them, written inline.
+        let curl = |line: usize, code: u32, message: &str| format!("error: HTTP connection\n  --> -:{line}:5\n   |\n {line} | GET http://127.0.0.1/\n   |     ^^^^ ({code}) {message}\n   |\n");
+        assert_eq!(classify(false, Some(0), ""), None);
+        assert_eq!(classify(true, Some(1), "error: Parsing method\n  --> -:1:1\n"), Some(Failure { kind: "syntax", line: Some(1) }));
+        let assertion = "error: Assert status code\n  --> -:2:6\n   |\n 2 | HTTP 201\n   |      ^^^ actual value is <200>\n";
+        assert_eq!(classify(false, Some(4), assertion), Some(Failure { kind: "assertion", line: Some(2) }));
+        assert_eq!(classify(false, Some(3), &curl(4, 7, "Failed to connect to 127.0.0.1 port 1 after 0 ms: Couldn't connect to server")), Some(Failure { kind: "connection", line: Some(4) }));
+        assert_eq!(classify(false, Some(3), &curl(1, 28, "Operation timed out after 1 milliseconds with 0 bytes received")).unwrap().kind, "timeout");
+        assert_eq!(classify(false, Some(3), &curl(1, 35, "LibreSSL/3.3.6: error:1404B42E:SSL routines:ST_CONNECT:tlsv1 alert protocol version")).unwrap().kind, "tls");
+        assert_eq!(classify(false, Some(3), &curl(1, 6, "Could not resolve host: example.invalid")).unwrap().kind, "dns");
+        assert_eq!(classify(false, Some(3), "error: Undefined variable\n  --> -:1:10\n").unwrap().kind, "runtime");
+        assert_eq!(classify(false, Some(1), "error: unexpected argument").unwrap().kind, "engine");
     }
 
     #[test]
@@ -196,17 +233,19 @@ pub mod tests {
         let entries = read(directory.path()).unwrap();
         assert_eq!(entries.len(), 2);
         let response = &entries[0].calls[0].response;
-        assert_eq!((response.status, response.size, response.truncated, response.binary), (200, 25, false, false));
-        assert_eq!(response.preview.as_deref(), Some("{\"message\":\"café 🚀\"}\n"));
+        assert_eq!((response.status, response.size, response.binary), (200, 25, false));
+        assert_eq!(fs::read(body_path(directory.path(), response.body.as_deref().unwrap()).unwrap()).unwrap(), "{\"message\":\"café 🚀\"}\n".as_bytes());
         assert_eq!(response.headers.iter().map(|h| h.value.as_str()).collect::<Vec<_>>(), ["one", "two"]);
         assert_eq!(entries[0].asserts[0].message.as_deref(), Some("expected 201"));
+        let timings = entries[0].calls[0].timings.as_ref().unwrap();
+        assert_eq!((timings.name_lookup, timings.start_transfer, timings.total), (75, 1140, 1147));
         assert_eq!(entries[1].calls[0].response.status, 204);
-        assert!(entries[1].calls[0].response.preview.is_none());
+        assert!(entries[1].calls[0].response.body.is_none());
     }
 
     #[test]
-    pub fn flags_binary_clips_large_bodies_and_refuses_paths_outside_the_report() {
-        let large = "é".repeat(200 * 1024); // 400 KB, clipped mid code point at 256 KB
+    pub fn flags_binary_keeps_large_bodies_whole_and_refuses_paths_outside_the_report() {
+        let large = format!("a{}", "é".repeat(5 * 1024 * 1024)); // just over 10 MB; the leading byte makes the 64 KB sniff end mid code point
         let directory = report(
             serde_json::json!([{
                 "index": 1, "line": 1, "time": 1,
@@ -217,10 +256,9 @@ pub mod tests {
         );
         let entries = read(directory.path()).unwrap();
         assert!(entries[0].calls[0].response.binary);
-        assert!(entries[0].calls[0].response.preview.is_none());
-        let clipped = &entries[0].calls[1].response;
-        assert!(clipped.truncated && !clipped.binary);
-        assert_eq!(clipped.preview.as_ref().unwrap().len(), 256 * 1024);
+        let large = &entries[0].calls[1].response;
+        assert!(!large.binary);
+        assert_eq!(large.size, 10 * 1024 * 1024 + 1);
 
         let escape = report(
             serde_json::json!([{ "index": 1, "line": 1, "time": 1, "calls": [call(200, serde_json::json!([]), Some("../secret"))], "asserts": [] }]),

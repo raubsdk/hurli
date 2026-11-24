@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import { useDraggable } from "@dnd-kit/react";
 import { FileCode2 } from "lucide-react";
 import { Button } from "../../../components/ui/button";
 import type { Entry } from "../Collections";
@@ -5,21 +7,21 @@ import type { Entry } from "../Collections";
 export function DraggableFileRow({
   entry,
   method,
+  parent,
   isCurrent,
-  isDragging,
-  onPointerDown,
+  disabled,
   onOpen,
 }: {
   entry: Entry;
   /** The request method, when the file holds exactly one request the grammar can read. */
   method?: string;
+  parent: string;
   isCurrent: boolean;
-  isDragging: boolean;
-  onPointerDown: (event: React.PointerEvent) => void;
+  disabled: boolean;
   onOpen: () => void;
 }) {
   return (
-    <div className="file-tree-drag-source" data-dragging={isDragging || undefined} onPointerDownCapture={onPointerDown /* capture: react-aria's Button stops pointerdown from bubbling */}>
+    <DragSource entry={entry} parent={parent} disabled={disabled}>
       <Button
         data-tooltip={entry.name}
         data-path={entry.path}
@@ -32,6 +34,12 @@ export function DraggableFileRow({
         <span className="min-w-0 truncate">{entry.name}</span>
         {method && <span className="file-tree-method" aria-hidden="true">{method}</span>}
       </Button>
-    </div>
+    </DragSource>
   );
+}
+
+/** Makes a tree row draggable; Tree's DragDropProvider moves it into the folder it is dropped on. */
+export function DragSource({ entry, parent, disabled, children }: { entry: Entry; parent: string; disabled: boolean; children: ReactNode }) {
+  const { ref, isDragging } = useDraggable({ id: entry.path, data: { entry, parent }, disabled });
+  return <div ref={ref} className="file-tree-drag-source" data-dragging={isDragging || undefined}>{children}</div>;
 }

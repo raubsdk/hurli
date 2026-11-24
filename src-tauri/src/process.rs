@@ -38,7 +38,7 @@ pub fn binary(name: &str) -> Result<PathBuf, String> {
     };
     if !path.is_file() {
         return Err(
-            "Bundled engine is missing. Run bun run engines:install, then restart Hurli.".into(),
+            "LAUNCH: The bundled Hurl engine is missing. Reinstall Hurli; in development, install the engines and restart.".into(),
         );
     }
     Ok(path)
@@ -79,8 +79,9 @@ pub async fn execute(
     source: &str,
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<Output, String> {
+    // Errors that end a run before Hurl reports are prefixed with a kind the UI reads: CANCELLED, LIMIT or LAUNCH.
     if *cancel.borrow() {
-        return Err("Run cancelled.".into());
+        return Err("CANCELLED: Run cancelled.".into());
     }
     let mut command = Command::new(binary(name)?);
     command
@@ -101,7 +102,7 @@ pub async fn execute(
     command.creation_flags(0x08000000);
     let mut child = command
         .spawn()
-        .map_err(|e| format!("Could not start bundled {name}: {e}"))?;
+        .map_err(|e| format!("LAUNCH: Could not start the bundled {name}: {e}"))?;
     let stdin = child.stdin.take().ok_or("Engine stdin unavailable")?;
     let stdout = child.stdout.take().ok_or("Engine stdout unavailable")?;
     let stderr = child.stderr.take().ok_or("Engine stderr unavailable")?;
@@ -109,8 +110,8 @@ pub async fn execute(
         result = async {
             tokio::try_join!(input(stdin, source), bounded(stdout, 8 * 1024 * 1024), bounded(stderr, 64 * 1024), child.wait())
         } => result.map_err(|e| format!("Engine stopped: {e}")),
-        _ = cancel.changed() => Err("Run cancelled.".into()),
-        _ = tokio::time::sleep(Duration::from_secs(60)) => Err("Run stopped after the 60-second limit.".into()),
+        _ = cancel.changed() => Err("CANCELLED: Run cancelled.".into()),
+        _ = tokio::time::sleep(Duration::from_secs(60)) => Err("LIMIT: Hurli stopped the run after 60 seconds.".into()),
     };
     match result {
         Ok(((), stdout, stderr, status)) => Ok(Output {

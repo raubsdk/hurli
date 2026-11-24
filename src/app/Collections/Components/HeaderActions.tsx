@@ -1,7 +1,7 @@
 import { useService, useSignal } from "@artisansdk/architect/react";
 import { useWorkbench } from "@artisansdk/workbench/react";
-import { FolderOpen } from "lucide-react";
-import { Button, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
+import { Folder, FolderOpen, RotateCcwClock } from "lucide-react";
+import { Button, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
 import { Collections } from "../Collections";
 
 export function HeaderActions() {
@@ -10,26 +10,30 @@ export function HeaderActions() {
   const workbench = useWorkbench();
   if (!root) return null;
   const others = recent.filter((folder) => folder !== root);
+  const open = (folder?: string) => void collections.openFolder(folder)
+    .catch((error) => workbench.toast(error instanceof Error ? error.message : String(error), { variant: "negative" }));
   return (
-    <MenuTrigger>
-      <Button className="collection-action ml-auto" aria-label="Open folder" data-tooltip="Open folder or a recent one" isDisabled={opening}>
+    <>
+      <button type="button" className="collection-action ml-auto" aria-label="Open folder" aria-keyshortcuts="Meta+O Control+O"
+        data-tooltip={`Open folder (${/Mac/.test(navigator.platform) ? "⌘O" : "Ctrl+O"})`} disabled={opening} onClick={() => open()}>
         <FolderOpen size={16} aria-hidden="true" />
-      </Button>
-      <Popover placement="bottom end" offset={2} className="file-context-popover">
-        <Menu aria-label="Open folder" className="file-context-menu" onAction={(key) => void collections.openFolder(key === "open" ? undefined : String(key))
-          .catch((error) => workbench.toast(error instanceof Error ? error.message : String(error), { variant: "negative" }))}>
-          <MenuItem id="open" textValue="Open folder…" className="file-context-item">
-            Open folder…
-            <kbd className="ml-auto pl-6 text-xs text-muted">{/Mac/.test(navigator.platform) ? "⌘O" : "Ctrl+O"}</kbd>
-          </MenuItem>
-          {others.length > 0 && <Separator className="my-1 border-t border-border" />}
-          {others.map((folder) => (
-            <MenuItem key={folder} id={folder} textValue={folder} className="file-context-item">
-              <span className="min-w-0 truncate" title={folder}>{folder.split(/[\\/]/).filter(Boolean).pop() || folder}</span>
-            </MenuItem>
-          ))}
-        </Menu>
-      </Popover>
-    </MenuTrigger>
+      </button>
+      <MenuTrigger>
+        <Button className="collection-action" aria-label="Recent folders" data-tooltip="Recent folders" isDisabled={opening}>
+          <RotateCcwClock size={16} aria-hidden="true" />
+        </Button>
+        <Popover placement="bottom end" offset={2} className="file-context-popover">
+          <Menu aria-label="Recent folders" className="file-context-menu" onAction={(key) => open(String(key))}
+            renderEmptyState={() => <p className="px-2 py-1.5 text-sm text-muted">No other recent folders</p>}>
+            {others.map((folder) => (
+              <MenuItem key={folder} id={folder} textValue={folder} className="file-context-item">
+                <Folder size={14} aria-hidden="true" className="shrink-0" />
+                <span className="min-w-0 truncate" title={folder}>{folder.split(/[\\/]/).filter(Boolean).pop() || folder}</span>
+              </MenuItem>
+            ))}
+          </Menu>
+        </Popover>
+      </MenuTrigger>
+    </>
   );
 }

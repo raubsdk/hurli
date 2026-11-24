@@ -8,6 +8,12 @@ The shell uses a sparse toolbar, modern activity rail, persistent Collections si
 
 ## Learned constraints
 
+- 2026-11-23: No empty request screen. The workspace always shows a request: an unsaved "Untitled" one when nothing else is open. New requests come from the + button right after the last tab, File › New Request, or Cmd/Ctrl+N. Reason: the user wants to start typing a request immediately.
+
+- 2026-11-23: No app header bar. The native title bar already names the app; the command palette is reached with Cmd/Ctrl+K, View › Commands… on macOS, and a Commands button at the right end of the tab strip, which always shows on the requests screen. Reason: the user found the header unneeded but wanted a visible way in.
+
+- 2026-11-23: Toggle icon buttons show their state visually, not only through `aria-pressed`: on is a `--selected` filled square in the foreground color, off is muted until hovered. Reason: the user couldn't tell whether Wrap lines was on.
+
 - 2026-11-23: Toasts are Hurli's own component: a compact row (36px minimum) that hugs its text, with the context menu's ring and shadow, Lucide icons, and 28px icon buttons. Don't reuse `.wb-icon-button` outside the activity rail; Hurli sizes it to 44px. Reason: Workbench's default toast was too tall and didn't match the UI.
 
 - 2026-11-23: Compact text fields inside panels (such as editor find/replace) show focus by darkening their own 1px border to the foreground color, not with the global 2px outline. Reason: the user found the outline ring too heavy around small inputs.

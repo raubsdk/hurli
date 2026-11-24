@@ -11,7 +11,7 @@ export abstract class ResponseRenderer {
   abstract readonly label: string;
   /** Whether this renderer handles a lowercased Content-Type value (parameters included). */
   abstract accepts(contentType: string): boolean;
-  /** Re-indented source, or null when it doesn't parse (e.g. a clipped preview); the pane then shows raw. */
+  /** Re-indented source, or null when it doesn't parse; the pane then shows raw. */
   abstract pretty(source: string): string | null;
 
   raw(source: string): string {
@@ -81,9 +81,35 @@ export class HtmlRenderer extends ResponseRenderer {
   }
 
   render(source: string) {
-    // sandbox="": no scripts, forms, popups or same-origin access to Hurli; the page can only be looked at.
-    return <iframe title="Rendered HTML response" sandbox="" srcDoc={source} className="response-html" />;
+    // sandbox="": no scripts, forms, popups or same-origin access to Hurli. inertHtml stops the network loads and
+    // in-frame navigation the sandbox still allows.
+    return <iframe title="Rendered HTML response" sandbox="" srcDoc={inertHtml(source)} className="response-html" />;
   }
+}
+
+/** Nothing in a rendered response may reach the network: inline styles and data: images only. */
+const RENDER_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:";
+
+/**
+ * Prepares response HTML for the sandboxed frame. A sandbox still lets the page load images, styles and fonts from
+ * anywhere (tracking pixels, your IP address) and navigate its own frame when a link is clicked. This puts a
+ * Content-Security-Policy first in <head>, which the page can't loosen, and sends every link to a new window, which
+ * the sandbox refuses because popups aren't allowed. Parsing with DOMParser is inert and matches how the frame
+ * would parse the markup anyway; the doctype is kept so the page renders in the same mode.
+ */
+export function inertHtml(source: string): string {
+  const document = new DOMParser().parseFromString(source, "text/html");
+  // An explicit target (_self, _parent, a frame name) would beat <base target>. Refresh redirects go too.
+  // Both run before Hurli's own tags are added, so those survive.
+  document.querySelectorAll("[target]").forEach((element) => element.removeAttribute("target"));
+  document.querySelectorAll("meta[http-equiv]").forEach((meta) => { if (meta.getAttribute("http-equiv")?.toLowerCase() === "refresh") meta.remove(); });
+  const policy = document.createElement("meta");
+  policy.httpEquiv = "Content-Security-Policy";
+  policy.content = RENDER_POLICY;
+  const base = document.createElement("base");
+  base.target = "_blank";
+  document.head.prepend(policy, base);
+  return (document.doctype ? `<!DOCTYPE ${document.doctype.name}>` : "") + document.documentElement.outerHTML;
 }
 
 export class XmlRenderer extends ResponseRenderer {
