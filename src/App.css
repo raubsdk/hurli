@@ -153,7 +153,9 @@ code, kbd { font-family: var(--font-mono); }
 @starting-style { .react-aria-DisclosurePanel { height: 0; opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .file-tree-chevron, .react-aria-DisclosurePanel { transition: none; } }
 .hurl-editor { flex: 1; min-height: 0; overflow: hidden; }
-.hurl-editor .cm-editor { height: 100%; background: var(--background); color: var(--foreground); font-size: 13px; }
+.hurl-editor .cm-editor { height: 100%; background: var(--background); color: var(--foreground); font-size: var(--editor-font-size, 13px); }
+/* Settings › Editor › Wrap long lines: CodeMirror's own lineWrapping rules, for the request editor only. */
+:root[data-editor-wrap] .request-editor .cm-content { white-space: pre-wrap; white-space: break-spaces; word-break: break-word; overflow-wrap: anywhere; flex-shrink: 1; }
 .hurl-editor .cm-scroller { overflow: auto; font-family: var(--font-mono); }
 .hurl-editor .cm-gutters { background: var(--surface); color: var(--muted); border-color: var(--border); }
 /* CodeMirror draws the selection behind the lines, so the active line's tint must be translucent or it hides it. */
@@ -176,13 +178,13 @@ code, kbd { font-family: var(--font-mono); }
 .hurl-editor :is([data-hl="operator"], [data-hl^="punctuation"]) { color: var(--muted); }
 .hurl-editor :is([data-hl="variable"], [data-hl="punctuation.special"]) { color: var(--syntax-variable); }
 .hurl-editor [data-hl="comment"] { color: var(--muted); font-style: italic; }
-/* Response bodies (BodyViewer): CodeMirror's tok-* classes on the same palette. Tag names read as keywords. */
-.response-viewer :is(.tok-keyword, .tok-typeName) { color: var(--syntax-keyword); }
-.response-viewer .tok-propertyName { color: var(--syntax-property); }
-.response-viewer :is(.tok-string, .tok-string2) { color: var(--syntax-string); }
-.response-viewer :is(.tok-number, .tok-bool, .tok-literal, .tok-atom) { color: var(--syntax-number); }
-.response-viewer :is(.tok-punctuation, .tok-operator, .tok-meta) { color: var(--muted); }
-.response-viewer .tok-comment { color: var(--muted); font-style: italic; }
+/* Response bodies (BodyViewer) and environment files: CodeMirror's tok-* classes on the same palette. Tag names read as keywords. */
+.hurl-editor :is(.tok-keyword, .tok-typeName) { color: var(--syntax-keyword); }
+.hurl-editor .tok-propertyName { color: var(--syntax-property); }
+.hurl-editor :is(.tok-string, .tok-string2) { color: var(--syntax-string); }
+.hurl-editor :is(.tok-number, .tok-bool, .tok-literal, .tok-atom) { color: var(--syntax-number); }
+.hurl-editor :is(.tok-punctuation, .tok-operator, .tok-meta) { color: var(--muted); }
+.hurl-editor .tok-comment { color: var(--muted); font-style: italic; }
 .hurl-editor .cm-panels, .hurl-editor .cm-tooltip { color: var(--foreground); background: var(--surface); border-color: var(--border); }
 .request-button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; background: var(--surface); }
 .request-button:hover:not(:disabled) { background: var(--selected); }
@@ -258,7 +260,6 @@ code, kbd { font-family: var(--font-mono); }
 .file-context-popover[data-exiting] { animation: context-menu-in 100ms ease-in reverse; overflow: hidden; }
 @keyframes context-menu-in { from { opacity: 0; transform: scale(.95); } to { opacity: 1; transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) { .file-context-popover[data-entering], .file-context-popover[data-exiting] { animation: none; } }
-.file-tree-method { margin-left: auto; padding-left: 8px; flex-shrink: 0; font-family: var(--font-mono); font-size: 10px; letter-spacing: .02em; color: var(--muted); }
 .request-tabs { display: flex; align-items: stretch; flex-shrink: 0; min-height: 36px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .request-tablist { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 /* Commands, pinned to the strip's right edge whatever the tabs do. */

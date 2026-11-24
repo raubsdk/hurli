@@ -4,6 +4,7 @@ import { EditorView, placeholder } from "@codemirror/view";
 import { openSearchPanel, search } from "@codemirror/search";
 import { basicSetup } from "codemirror";
 import { hurlHighlighting } from "./HurlHighlighting";
+import { envSyntax } from "./envLanguage";
 import type { HurlParser } from "./HurlParser";
 import { invoke } from "@tauri-apps/api/core";
 import { readFile } from "@tauri-apps/plugin-fs";
@@ -46,14 +47,17 @@ export class DocumentController {
   /** Where an untitled request runs, so referenced files resolve: the collection root, or null for a scratch folder. */
   public directory: string | null = null;
 
-  public constructor(public path: string, public name: string, source: string, parser?: HurlParser) {
+  /**
+   * "env" for an environment file (see Environments/names.ts): plain key=value editing, never sent.
+   */
+  public constructor(public path: string, public name: string, source: string, parser?: HurlParser, public readonly kind: "hurl" | "env" = "hurl") {
     this.state = EditorState.create({
       doc: source,
       extensions: [
         basicSetup,
         searchPanel,
-        parser ? hurlHighlighting(parser) : [],
-        placeholder("GET https://example.com"),
+        kind === "env" ? envSyntax : parser ? hurlHighlighting(parser) : [],
+        placeholder(kind === "env" ? "name=value" : "GET https://example.com"),
         EditorState.languageData.of(() => [{ commentTokens: { line: "#" } }]),
         // Uniform CRLF uses CodeMirror's separator. Mixed endings retain literal CR
         // characters so opening or changing a method never rewrites other lines.

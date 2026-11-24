@@ -9,6 +9,10 @@ export class Provider extends ServiceProvider {
     container.singleton(HurlParser, () => new HurlParser())
   }
 
+   boot(container: ContainerContract): void {
+    container.get(HurlParser).preload()
+  }
+
    destroy(container: ContainerContract): void {
     if (container.bound(HurlParser)) container.get(HurlParser).stop()
   }

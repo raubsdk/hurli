@@ -51,8 +51,11 @@ export interface ExecutionState {
 export class Execution {
   public readonly state = new Signal<ExecutionState>({ active: null, results: {} });
 
+  /** `environment` gives the chosen environment at send time (see Environments.current). */
+  public constructor(protected readonly environment: () => { root: string; environment: string } | null = () => null) {}
+
   public async send(document: DocumentController): Promise<void> {
-    if (document.moving || this.state.get().active) return;
+    if (document.moving || document.kind !== "hurl" || this.state.get().active) return;
     const id = crypto.randomUUID();
     const version = document.changes.get().version;
     const source = document.snapshot();
@@ -62,9 +65,10 @@ export class Execution {
     } }));
     try {
       // An untitled request has no file: it runs in its collection root, or a scratch folder without one.
+      const environment = this.environment() ?? { root: null, environment: null };
       const result = await invoke<RunResult>("run_hurl", document.untitled
-        ? { id, path: null, directory: document.directory, source }
-        : { id, path: document.path, directory: null, source });
+        ? { id, path: null, directory: document.directory, source, ...environment }
+        : { id, path: document.path, directory: null, source, ...environment });
       this.finish(id, version, result, null);
     } catch (error) {
       this.finish(id, version, null, error instanceof Error ? error.message : String(error));

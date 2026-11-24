@@ -6,5 +6,5 @@ export function RawHurlEditor({ document }: { document: DocumentController }) {
   useEffect(() => {
     if (host.current) return document.mount(host.current);
   }, [document]);
-  return <div ref={host} className="hurl-editor" />;
+  return <div ref={host} className="hurl-editor request-editor" />;
 }

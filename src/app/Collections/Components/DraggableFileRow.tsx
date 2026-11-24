@@ -1,20 +1,17 @@
 import type { ReactNode } from "react";
 import { useDraggable } from "@dnd-kit/react";
-import { FileCode2 } from "lucide-react";
+import { FileIcon } from "./FileIcon";
 import { Button } from "../../../components/ui/button";
 import type { Entry } from "../Collections";
 
 export function DraggableFileRow({
   entry,
-  method,
   parent,
   isCurrent,
   disabled,
   onOpen,
 }: {
   entry: Entry;
-  /** The request method, when the file holds exactly one request the grammar can read. */
-  method?: string;
   parent: string;
   isCurrent: boolean;
   disabled: boolean;
@@ -26,13 +23,11 @@ export function DraggableFileRow({
         data-tooltip={entry.name}
         data-path={entry.path}
         data-name={entry.name}
-        aria-label={method ? `${entry.name}, ${method} request` : undefined}
         aria-current={isCurrent ? "true" : undefined}
         onPress={onOpen}
       >
-        <FileCode2 size={16} aria-hidden="true" />
+        <FileIcon name={entry.name} size={16} />
         <span className="min-w-0 truncate">{entry.name}</span>
-        {method && <span className="file-tree-method" aria-hidden="true">{method}</span>}
       </Button>
     </DragSource>
   );

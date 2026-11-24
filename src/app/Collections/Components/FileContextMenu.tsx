@@ -2,18 +2,26 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Menu, MenuItem, Popover } from "react-aria-components";
 import { useService, useSignal } from "@artisansdk/architect/react";
 import { useWorkbench } from "@artisansdk/workbench/react";
-import { Copy, FileCode2, FilePlus2, Folder, FolderPlus, Play, Pencil, Trash2 } from "lucide-react";
+import { Copy, FileCode2, FilePlus2, Folder, FolderPlus, FolderSearch, Play, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { environmentFileKind } from "../../Environments/names";
 import { Collections, type Entry } from "../Collections";
 import { Execution } from "../../Execution/Execution";
 import { RenameField } from "./RenameField";
 
-/** `onCreated` receives a request or folder made inside a folder from this menu, so the tree can start naming it. */
-export function FileContextMenu({ entry, children, disabled, startRenaming = false, onRenameEnd, onCreated }: { entry: Entry; children: ReactNode; disabled: boolean; startRenaming?: boolean; onRenameEnd?: () => void; onCreated?: (path: string) => void }) {
+/**
+ * `onCreated` receives a request or folder made inside a folder from this menu, so the tree can start naming it.
+ * `onNewEnvironment` opens the tree's root-level "New environment" name field.
+ */
+export function FileContextMenu({ entry, children, disabled, startRenaming = false, onRenameEnd, onCreated, onNewEnvironment }: { entry: Entry; children: ReactNode; disabled: boolean; startRenaming?: boolean; onRenameEnd?: () => void; onCreated?: (path: string) => void; onNewEnvironment?: () => void }) {
   const collections = useService(Collections);
   const execution = useService(Execution);
   const { active } = useSignal(execution.state);
   const workbench = useWorkbench();
   const anchor = useRef<HTMLSpanElement>(null);
+  // Environment files open and rename like requests, but don't run or duplicate.
+  const hurl = !entry.isDirectory && !environmentFileKind(entry.name);
+  const revealLabel = /Mac/.test(navigator.platform) ? "Reveal in Finder" : /Win/.test(navigator.platform) ? "Show in Explorer" : "Show in folder";
   const row = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -87,16 +95,20 @@ export function FileContextMenu({ entry, children, disabled, startRenaming = fal
         if (key === "open" || key === "run") void open(key === "run");
         else if (key === "delete") void remove();
         else if (key === "new-request") void collections.createUntitled(entry.path).then((path) => { workbench.activate("requests"); onCreated?.(path); }).catch((error) => workbench.toast(String(error), { variant: "negative" }));
+        else if (key === "new-environment") onNewEnvironment?.();
+        else if (key === "reveal") void revealItemInDir(entry.path).catch((error) => workbench.toast(String(error), { variant: "negative" }));
         else if (key === "new-folder") void collections.createFolder(entry.path).then((path) => onCreated?.(path)).catch((error) => workbench.toast(String(error), { variant: "negative" }));
         else if (key === "duplicate") void collections.duplicateFile(entry.path).then(() => workbench.activate("requests")).catch((error) => workbench.toast(String(error), { variant: "negative" }));
         else setRenaming(true);
       }}>
         {entry.isDirectory && <MenuItem id="new-request" textValue="New request" className="file-context-item"><FilePlus2 size={16} aria-hidden="true" />New request</MenuItem>}
+        {onNewEnvironment && <MenuItem id="new-environment" textValue="New environment" className="file-context-item"><SlidersHorizontal size={16} aria-hidden="true" />New environment</MenuItem>}
         {entry.isDirectory && <MenuItem id="new-folder" textValue="New folder" className="file-context-item"><FolderPlus size={16} aria-hidden="true" />New folder</MenuItem>}
         {!entry.isDirectory && <MenuItem id="open" textValue="Open" className="file-context-item"><FileCode2 size={16} aria-hidden="true" />Open</MenuItem>}
-        {!entry.isDirectory && <MenuItem id="run" textValue="Run" isDisabled={!!active} className="file-context-item"><Play size={16} aria-hidden="true" />Run</MenuItem>}
+        {hurl && <MenuItem id="run" textValue="Run" isDisabled={!!active} className="file-context-item"><Play size={16} aria-hidden="true" />Run</MenuItem>}
         <MenuItem id="rename" textValue="Rename" isDisabled={!!active} className="file-context-item"><Pencil size={16} aria-hidden="true" />Rename</MenuItem>
-        {!entry.isDirectory && <MenuItem id="duplicate" textValue="Duplicate" className="file-context-item"><Copy size={16} aria-hidden="true" />Duplicate</MenuItem>}
+        {hurl && <MenuItem id="duplicate" textValue="Duplicate" className="file-context-item"><Copy size={16} aria-hidden="true" />Duplicate</MenuItem>}
+        <MenuItem id="reveal" textValue={revealLabel} className="file-context-item"><FolderSearch size={16} aria-hidden="true" />{revealLabel}</MenuItem>
         <MenuItem id="delete" textValue="Delete" isDisabled={!!active} className="file-context-item" data-variant="destructive"><Trash2 size={16} aria-hidden="true" />Delete</MenuItem>
       </Menu>
     </Popover>

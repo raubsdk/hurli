@@ -1,4 +1,5 @@
 pub mod documents;
+pub mod environments;
 pub mod execution;
 pub mod process;
 pub mod report;
@@ -41,9 +42,12 @@ pub fn run() {
             execution::save_body,
             execution::release_run,
             documents::save_document,
+            documents::read_document,
             documents::create_document,
+            environments::list_environments,
             documents::create_folder,
             documents::move_document,
+            documents::scan_collection,
             documents::delete_document,
             documents::undo_delete,
             documents::finish_delete

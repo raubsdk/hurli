@@ -90,14 +90,38 @@ pub fn save_document(
     save(&path, &source, expected_source.as_deref())
 }
 
+/// A file opened for editing: its text and whether it was read-only when opened.
+#[derive(serde::Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedDocument {
+    pub source: String,
+    pub read_only: bool,
+}
+
+/// Reads a file for the editor in one call: size limit, strict UTF-8 (a BOM is kept as text), and the read-only flag.
+pub fn read(path: &Path) -> Result<OpenedDocument, String> {
+    let metadata = fs::metadata(path).map_err(|e| e.to_string())?;
+    if metadata.len() > 2 * 1024 * 1024 {
+        return Err("This file is larger than the 2 MB editor limit.".into());
+    }
+    let source = String::from_utf8(fs::read(path).map_err(|e| e.to_string())?).map_err(|_| "This file isn't UTF-8 text.".to_string())?;
+    Ok(OpenedDocument { source, read_only: metadata.permissions().readonly() })
+}
+
+#[tauri::command]
+pub async fn read_document(app: tauri::AppHandle, path: String) -> Result<OpenedDocument, String> {
+    let path = PathBuf::from(path);
+    if !app.fs_scope().is_allowed(&path) {
+        return Err("Open this file's collection folder before opening it.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || read(&path)).await.map_err(|e| e.to_string())?
+}
+
 /// Create a new Hurl file within a picker-authorized folder, without overwriting.
 #[tauri::command]
 pub fn create_document(app: tauri::AppHandle, directory: String, name: String) -> Result<String, String> {
-    if name.trim() != name || name.is_empty() || name.starts_with('.')
-        || name.chars().any(|c| c.is_control() || "/\\:*?\"<>|".contains(c))
-        || !name.to_lowercase().ends_with(".hurl")
-    {
-        return Err("Enter a filename ending in .hurl, without folders or special characters.".into());
+    if !crate::environments::is_editable_name(&name) {
+        return Err("Enter a .hurl or environment (.env.<name>) filename, without folders or special characters.".into());
     }
     let directory = regular_path(Path::new(&directory))?;
     let path = directory.join(&name);
@@ -112,6 +136,113 @@ pub fn create_document(app: tauri::AppHandle, directory: String, name: String) -
         }
     })?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// Every regular file in the collection, skipping symlinks, hidden folders (`.git`), `node_modules` and pending
+/// deletions. Environment discovery walks the collection with it.
+pub fn collection_files(root: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&directory) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_symlink() || name.starts_with(".hurli-deleted-") {
+                continue;
+            }
+            if kind.is_dir() {
+                if !name.starts_with('.') && name != "node_modules" {
+                    pending.push(entry.path());
+                }
+            } else if kind.is_file() {
+                files.push(entry.path());
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// One tree row, shaped like the UI's `Entry`.
+#[derive(serde::Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TreeEntry {
+    pub path: String,
+    pub name: String,
+    pub is_directory: bool,
+}
+
+/// Every folder of the collection with its visible entries, keyed by folder path, in one walk. Folders are listed
+/// except hidden ones (`.git`) and `node_modules`; files only when Hurli edits them (`.hurl` and environment files).
+/// Symlinks and pending deletions are skipped. Paths are built from `root` as given, so they match the UI's paths.
+pub fn scan(root: &Path) -> Result<std::collections::HashMap<String, Vec<TreeEntry>>, String> {
+    let mut tree = std::collections::HashMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if directory == root => return Err(error.to_string()),
+            Err(_) => continue, // an unreadable subfolder shows as empty
+        };
+        let mut rows = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_symlink() || name.starts_with(".hurli-deleted-") {
+                continue;
+            }
+            let path = entry.path();
+            if kind.is_dir() && !name.starts_with('.') && name != "node_modules" {
+                pending.push(path.clone());
+                rows.push(TreeEntry { path: path.to_string_lossy().into_owned(), name, is_directory: true });
+            } else if kind.is_file() && crate::environments::is_editable_name(&name) {
+                rows.push(TreeEntry { path: path.to_string_lossy().into_owned(), name, is_directory: false });
+            }
+        }
+        tree.insert(directory.to_string_lossy().into_owned(), rows);
+    }
+    Ok(tree)
+}
+
+/// Reads every listed file up to the editor limit once, a few at a time on a background thread, and drops the bytes.
+/// In iCloud Drive with "Optimize Mac Storage", a file can be "dataless" (its contents evicted): the first read
+/// downloads it, which took 1–2 s per file when it happened on the user's click. Reading the collection as it opens
+/// moves that wait into the background; until 24 November the tree's method labels did this as a side effect.
+/// ponytail: reads the whole collection; limit to recently used files if huge collections make opening busy.
+fn prefetch(tree: &std::collections::HashMap<String, Vec<TreeEntry>>) {
+    let files: Vec<PathBuf> = tree.values().flatten().filter(|entry| !entry.is_directory).map(|entry| PathBuf::from(&entry.path)).collect();
+    std::thread::spawn(move || {
+        for batch in files.chunks(8) {
+            std::thread::scope(|scope| {
+                for path in batch {
+                    scope.spawn(move || {
+                        if fs::metadata(path).is_ok_and(|metadata| metadata.len() <= 2 * 1024 * 1024) {
+                            let _ = fs::read(path);
+                        }
+                    });
+                }
+            });
+        }
+    });
+}
+
+/// Scans the whole collection once, off the main thread, so folders open with their contents already known.
+/// `prefetch` (when the collection opens) also brings every file's contents local in the background.
+#[tauri::command]
+pub async fn scan_collection(app: tauri::AppHandle, root: String, prefetch: Option<bool>) -> Result<std::collections::HashMap<String, Vec<TreeEntry>>, String> {
+    let path = PathBuf::from(&root);
+    if !path.exists() {
+        return Err("No such file or directory".into());
+    }
+    if !app.fs_scope().is_allowed(&path) {
+        return Err("Not allowed: open this folder again to grant access.".into());
+    }
+    let tree = tauri::async_runtime::spawn_blocking(move || scan(&path)).await.map_err(|e| e.to_string())??;
+    if prefetch == Some(true) {
+        self::prefetch(&tree);
+    }
+    Ok(tree)
 }
 
 /// Create an empty folder without replacing an existing file or folder.
@@ -149,9 +280,13 @@ pub fn move_document(app: tauri::AppHandle, runner: tauri::State<'_, crate::exec
     let directory = regular_path(Path::new(&directory))?;
     let folder = source.is_dir();
     let filename = name.as_deref().unwrap_or(source.file_name().and_then(|value| value.to_str()).ok_or("Invalid filename")?);
-    if filename.is_empty() || filename.trim() != filename || filename.starts_with('.') || (!folder && !filename.to_lowercase().ends_with(".hurl"))
-        || filename.chars().any(|c| c.is_control() || "/\\:*?\"<>|".contains(c)) {
-        return Err(if folder { "Enter a folder name without slashes or special characters." } else { "Enter a .hurl filename without folders or special characters." }.into());
+    let valid = if folder {
+        !filename.is_empty() && filename.trim() == filename && !filename.starts_with('.') && !filename.chars().any(|c| c.is_control() || "/\\:*?\"<>|".contains(c))
+    } else {
+        crate::environments::is_editable_name(filename)
+    };
+    if !valid {
+        return Err(if folder { "Enter a folder name without slashes or special characters." } else { "Enter a .hurl or environment (.env.<name>) filename without folders or special characters." }.into());
     }
     let destination = directory.join(filename);
     if !(source.is_file() || folder) || !directory.is_dir() || !directory.starts_with(&root)
@@ -239,6 +374,44 @@ pub fn delete_document(app: tauri::AppHandle, pending: tauri::State<'_, DeletedF
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    pub fn reads_documents_whole_or_not_at_all() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("a.hurl");
+        fs::write(&path, "\u{feff}GET http://localhost\r\n").unwrap();
+        let opened = read(&path).unwrap();
+        assert_eq!((opened.source.as_str(), opened.read_only), ("\u{feff}GET http://localhost\r\n", false));
+        fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(read(&path).unwrap_err().contains("UTF-8"));
+        fs::write(&path, vec![b'a'; 2 * 1024 * 1024 + 1]).unwrap();
+        assert!(read(&path).unwrap_err().contains("2 MB"));
+        assert!(read(&directory.path().join("missing.hurl")).is_err());
+    }
+
+    #[test]
+    pub fn scans_the_whole_collection_in_one_walk() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        for folder in ["api/users", ".git", "node_modules/pkg", "empty"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for file in ["a.hurl", ".env.local", "notes.txt", "api/users/get.hurl", ".git/x.hurl", "node_modules/pkg/y.hurl"] {
+            fs::write(root.join(file), "").unwrap();
+        }
+        let tree = scan(root).unwrap();
+        let names = |folder: &Path| {
+            let mut names: Vec<_> = tree[&folder.to_string_lossy().into_owned()].iter().map(|entry| (entry.name.as_str(), entry.is_directory)).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(root), [(".env.local", false), ("a.hurl", false), ("api", true), ("empty", true)]);
+        assert_eq!(names(&root.join("api")), [("users", true)]);
+        assert_eq!(names(&root.join("api/users")), [("get.hurl", false)]);
+        assert!(names(&root.join("empty")).is_empty());
+        assert_eq!(tree.len(), 4); // no .git or node_modules
+        assert!(scan(&root.join("missing")).is_err());
+    }
 
     #[test]
     pub fn makes_folders_without_replacing_anything() {

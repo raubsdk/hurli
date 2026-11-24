@@ -8,6 +8,7 @@ import { Tree } from "../Collections/Components/Tree";
 import { HeaderActions } from "../Collections/Components/HeaderActions";
 import { Settings } from "../Preferences/Settings";
 import { Appearance, type Theme } from "../Preferences/Appearance";
+import { EditorSettings } from "../Preferences/EditorSettings";
 import { Collections } from "../Collections/Collections";
 import { Execution } from "../Execution/Execution";
 
@@ -20,7 +21,7 @@ export class WorkspacePlugin extends Plugin {
   public readonly id = "hurli.workspace";
   public readonly required = true;
 
-  public constructor(protected readonly appearance: Appearance, protected readonly collections: Collections, protected readonly execution: Execution) {
+  public constructor(protected readonly appearance: Appearance, protected readonly collections: Collections, protected readonly execution: Execution, protected readonly editor: EditorSettings) {
     super();
   }
 
@@ -92,6 +93,12 @@ export class WorkspacePlugin extends Plugin {
       label: "Open settings",
       keywords: ["preferences", "appearance"],
       run: () => workbench.activate("settings"),
+    });
+    workbench.command({
+      id: "editor.wrap",
+      label: "Toggle line wrapping in requests",
+      keywords: ["wrap", "editor", "lines"],
+      run: () => this.editor.set({ wrap: !this.editor.state.get().wrap }),
     });
     for (const theme of ["system", "light", "dark"] satisfies Theme[]) {
       workbench.command({

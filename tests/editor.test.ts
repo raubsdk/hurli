@@ -1,8 +1,5 @@
 import { describe, expect, test, mock } from "bun:test";
 import { undo, redo } from "@codemirror/commands";
-import { HurlParser } from "../src/app/Editor/HurlParser";
-
-const parser = new HurlParser();
 
 let write: (args: any) => Promise<void> = async () => {};
 mock.module("@tauri-apps/api/core", () => ({ invoke: (_command: string, args: any) => write(args) }));
@@ -18,22 +15,15 @@ const sources: Record<string, string> = {
   "multiple-entries": "GET http://localhost/a\nHTTP 200\n\nGET http://localhost/b\nHTTP 204\n",
 };
 
-describe("source preservation with the shipped grammar", () => {
+// Every file, valid or not, round-trips byte for byte, and one edit plus undo/redo leaves the rest untouched.
+describe("source preservation", () => {
   for (const [name, source] of Object.entries(sources)) {
-    test(name, async () => {
+    test(name, () => {
       const bytes = Buffer.from(source);
       const document = new DocumentController(name, name, source);
       expect(Buffer.from(document.snapshot())).toEqual(bytes);
-      const method = await parser.projectMethod(document.state.doc.toString());
-      if (["malformed", "multiple-entries"].includes(name)) {
-        expect(method).toBeNull();
-        document.edit({ changes: { from: document.state.doc.length, insert: "\n# still editable" } });
-        expect(document.snapshot()).toContain("still editable");
-        return;
-      }
-      expect(method).not.toBeNull();
-      if (!method) throw new Error("Missing method");
-      document.edit({ changes: { from: method.from, to: method.to, insert: "HEAD" }, userEvent: "input.method" });
+      const from = document.state.doc.toString().indexOf("GET"); // document positions: a line break counts once
+      document.edit({ changes: { from, to: from + 3, insert: "HEAD" } });
       expect(document.snapshot()).toBe(source.replace("GET", "HEAD"));
       const target = { get state() { return document.state; }, dispatch: (transaction: any) => document.edit(transaction) };
       expect(undo(target)).toBe(true);

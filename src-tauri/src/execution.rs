@@ -10,6 +10,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_fs::FsExt;
 use tokio::sync::watch;
 
+use crate::environments;
 use crate::process;
 use crate::report::{self, RunResult};
 
@@ -52,7 +53,7 @@ pub fn cancel_run(id: String, runner: tauri::State<'_, Runner>) -> Result<(), St
 
 /// Authorize where the snapshot runs, then run it without writing it. Referenced files resolve from that folder:
 /// a saved file's own folder (`path`), an unsaved request's collection root (`directory`), or, with neither,
-/// an empty scratch folder.
+/// an empty scratch folder. `environment` is an id from `list_environments` for the collection at `root`.
 #[tauri::command]
 pub async fn run_hurl(
     app: tauri::AppHandle,
@@ -61,6 +62,8 @@ pub async fn run_hurl(
     path: Option<String>,
     directory: Option<String>,
     source: String,
+    root: Option<String>,
+    environment: Option<String>,
 ) -> Result<RunResult, String> {
     if source.len() > 2 * 1024 * 1024 {
         return Err("The source exceeds the 2 MB editor limit.".into());
@@ -84,6 +87,17 @@ pub async fn run_hurl(
         (None, None) => scratch.path().to_path_buf(),
     };
     let directory = directory.as_path();
+    let environment = match (root, environment) {
+        (Some(root), Some(id)) => {
+            let root = Path::new(&root).canonicalize().map_err(|_| "The collection folder is missing or unreadable")?;
+            if !root.is_dir() || !app.fs_scope().is_allowed(&root) {
+                return Err("Open the collection folder again before running with an environment.".into());
+            }
+            Some((root, id))
+        }
+        (None, Some(_)) => return Err("Open a collection to use its environments.".into()),
+        _ => None,
+    };
     let (sender, mut cancel) = watch::channel(false);
     {
         let mut active = runner.active.lock().map_err(|_| "Run state unavailable")?;
@@ -95,7 +109,8 @@ pub async fn run_hurl(
     let _lease = Lease {
         active: Arc::clone(&runner.active),
     };
-    let (result, folder) = run_snapshot(directory, &source, &mut cancel).await?;
+    let environment = environment.as_ref().map(|(root, id)| (root.as_path(), id.as_str()));
+    let (result, folder) = run_snapshot(directory, &source, environment, &mut cancel).await?;
     runner.runs.lock().map_err(|_| "Run state unavailable")?.insert(id, folder);
     Ok(result)
 }
@@ -139,11 +154,12 @@ pub fn release_run(runner: tauri::State<'_, Runner>, run: String) -> Result<(), 
     Ok(())
 }
 
-/// Execute a snapshot after the command has authorized its source directory.
-/// Returns the result and the report folder holding its response bodies.
+/// Execute a snapshot after the command has authorized its source directory, with an environment `(root, id)` if
+/// one is chosen. Returns the result, with secret values masked, and the report folder holding its response bodies.
 pub async fn run_snapshot(
     directory: &Path,
     source: &str,
+    environment: Option<(&Path, &str)>,
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<(RunResult, tempfile::TempDir), String> {
     let temporary = tempfile::Builder::new()
@@ -185,10 +201,22 @@ pub async fn run_snapshot(
     }
     let report_path = temporary.path().join("report");
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let prepared = match environment {
+        Some((root, id)) => Some(environments::prepare(root, id, temporary.path())?),
+        None => None,
+    };
+    let mut arguments: Vec<&OsStr> = Vec::new();
+    if let Some(path) = prepared.as_ref().and_then(|prepared| prepared.variables.as_ref()) {
+        arguments.extend([OsStr::new("--variables-file"), path.as_os_str()]);
+    }
+    if let Some(path) = prepared.as_ref().and_then(|prepared| prepared.secrets.as_ref()) {
+        arguments.extend([OsStr::new("--secrets-file"), path.as_os_str()]);
+    }
     let output = process::execute(
         "hurl",
         &[
-            OsStr::new("--no-color"),
+            &arguments[..],
+            &[OsStr::new("--no-color"),
             OsStr::new("--connect-timeout"),
             OsStr::new("10"),
             OsStr::new("--max-time"),
@@ -198,21 +226,29 @@ pub async fn run_snapshot(
             OsStr::new("--report-json"),
             report_path.as_os_str(),
             OsStr::new("--output"),
-            OsStr::new(null),
-        ],
+            OsStr::new(null)],
+        ].concat(),
         directory,
         source,
         cancel,
     )
-    .await?;
-    let entries = report::read(&report_path)?;
-    Ok((RunResult {
+    .await;
+    // The run folder outlives the run (it holds the bodies); the merged secrets must not.
+    if let Some(path) = prepared.as_ref().and_then(|prepared| prepared.secrets.as_ref()) {
+        let _ = std::fs::remove_file(path);
+    }
+    let output = output?;
+    let mut result = RunResult {
         success: output.status.success(),
         exit_code: output.status.code(),
         failure: report::classify(false, output.status.code(), &output.stderr),
         diagnostics: output.stderr,
-        entries,
-    }, temporary))
+        entries: report::read(&report_path)?,
+    };
+    if let Some(prepared) = &prepared {
+        environments::mask_result(&mut result, &prepared.secret_values);
+    }
+    Ok((result, temporary))
 }
 
 #[cfg(test)]
@@ -226,7 +262,7 @@ pub mod tests {
     pub async fn malformed_source_returns_diagnostics_without_a_request() {
         let directory = tempfile::tempdir().unwrap();
         let (_sender, mut cancel) = watch::channel(false);
-        let (result, _folder) = run_snapshot(directory.path(), "GET\nHTTP not-a-status\n", &mut cancel)
+        let (result, _folder) = run_snapshot(directory.path(), "GET\nHTTP not-a-status\n", None, &mut cancel)
             .await
             .unwrap();
         assert!(!result.success);
@@ -242,6 +278,7 @@ pub mod tests {
         let error = run_snapshot(
             directory.path(),
             "GET http://127.0.0.1:1\n[Options]\noutput: overwritten.txt\n",
+            None,
             &mut cancel,
         )
         .await
@@ -280,7 +317,7 @@ pub mod tests {
         std::fs::write(&path, "# original on disk\n").unwrap();
         let source = format!("GET http://{address}/\nHTTP 200\n");
         let (sender, mut cancel) = watch::channel(false);
-        let execution = run_snapshot(directory.path(), &source, &mut cancel);
+        let execution = run_snapshot(directory.path(), &source, None, &mut cancel);
         let cancellation = async {
             received.await.unwrap();
             sender.send(true).unwrap();
@@ -288,7 +325,7 @@ pub mod tests {
         let (result, ()) = tokio::join!(execution, cancellation);
         assert!(result.err().unwrap().contains("cancelled"));
         let (_sender, mut cancel) = watch::channel(false);
-        let (result, folder) = run_snapshot(directory.path(), &source, &mut cancel)
+        let (result, folder) = run_snapshot(directory.path(), &source, None, &mut cancel)
             .await
             .unwrap();
         assert!(result.success);
@@ -301,5 +338,49 @@ pub mod tests {
         );
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
         server.join().unwrap();
+    }
+
+    #[tokio::test]
+    pub async fn sends_environment_values_and_masks_secrets_in_results() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0; 4096];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = stream.read(&mut buffer).unwrap();
+                assert!(read > 0);
+                request.extend_from_slice(&buffer[..read]);
+            }
+            let request = String::from_utf8(request).unwrap();
+            let authorization = request.lines().find_map(|line| line.strip_prefix("authorization: ").or(line.strip_prefix("Authorization: "))).unwrap().to_string();
+            let response = format!("HTTP/1.1 200 OK\r\nX-Echo: {authorization}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            stream.write_all(response.as_bytes()).unwrap();
+            request
+        });
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join(".env"), format!("host={address}\npath=shared\n")).unwrap();
+        std::fs::write(root.path().join(".env.production"), "path=prod\n").unwrap();
+        std::fs::write(root.path().join(".env.secrets"), "token=general-value\n").unwrap();
+        std::fs::write(root.path().join(".env.secrets.production"), "token=s3cr3t-value\n").unwrap();
+        let source = "GET http://{{host}}/{{path}}?t={{token}}\nAuthorization: Bearer {{token}}\nHTTP 200\n[Asserts]\nheader \"X-Echo\" == \"nope\"\n";
+        let (_sender, mut cancel) = watch::channel(false);
+        let base = root.path().canonicalize().unwrap();
+        let (result, folder) = run_snapshot(&base, source, Some((&base, "production")), &mut cancel).await.unwrap();
+        let request = server.join().unwrap();
+        // The environment's own values, with its secret overriding the shared one, reached the wire.
+        assert!(request.starts_with("GET /prod?t=s3cr3t-value "), "{request}");
+        assert!(request.contains("Bearer s3cr3t-value"), "{request}");
+        // Nothing shown to the user carries the secret, and the merged secrets file is gone.
+        assert!(!result.success);
+        let call = &result.entries[0].calls[0];
+        let shown = format!("{} {} {:?} {:?}", result.diagnostics, call.request.url,
+            call.response.headers.iter().map(|header| &header.value).collect::<Vec<_>>(),
+            result.entries[0].asserts.iter().map(|assertion| &assertion.message).collect::<Vec<_>>());
+        assert!(!shown.contains("s3cr3t-value") && shown.contains("***"), "{shown}");
+        assert!(!folder.path().join("secrets.env").exists());
+        assert!(folder.path().join("variables.env").exists());
     }
 }

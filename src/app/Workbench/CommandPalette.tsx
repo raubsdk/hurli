@@ -3,11 +3,14 @@ import type { Command, ModalProps } from "@artisansdk/workbench";
 import { useWorkbench } from "@artisansdk/workbench/react";
 import { useService, useSignal } from "@artisansdk/architect/react";
 import { Collections } from "../Collections/Collections";
+import { Environments } from "../Environments/Environments";
 
 export function CommandPalette({ close }: ModalProps) {
   const workbench = useWorkbench();
   const collections = useService(Collections);
   const { recent, root } = useSignal(collections.state);
+  const environments = useService(Environments);
+  const { list: environmentList, selected: environment } = useSignal(environments.state);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const listId = useId();
@@ -20,7 +23,13 @@ export function CommandPalette({ close }: ModalProps) {
     keywords: [folder, "folder", "collection"],
     run: () => void collections.openFolder(folder).catch((error) => workbench.toast(error instanceof Error ? error.message : String(error), { variant: "negative" })),
   }));
-  const commands = [...workbench.commands(), ...recentCommands].filter((command) =>
+  const environmentCommands: Command[] = environmentList.length ? [
+    ...environmentList.filter(({ id }) => id !== environment).map(({ id, label }) => ({
+      id: `environment:${id}`, label: `Use environment: ${label}`, keywords: ["env", "variables", id], run: () => environments.select(id),
+    })),
+    ...(environment ? [{ id: "environment:none", label: "Use no environment", keywords: ["env", "variables"], run: () => environments.select(null) }] : []),
+  ] : [];
+  const commands = [...workbench.commands(), ...recentCommands, ...environmentCommands].filter((command) =>
     [command.label, ...(command.keywords ?? [])].some((value) => value.toLowerCase().includes(needle)),
   );
 

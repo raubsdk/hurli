@@ -3,9 +3,15 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { dirname, join } from "@tauri-apps/api/path";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { confirm, message, open } from "@tauri-apps/plugin-dialog";
-import { readDir, readFile, stat, watch, type UnwatchFn } from "@tauri-apps/plugin-fs";
+import { readDir, readFile, watch, type UnwatchFn } from "@tauri-apps/plugin-fs";
 import { DocumentController } from "../Editor/DocumentController";
 import type { HurlParser } from "../Editor/HurlParser";
+import { environmentFileKind, isEditableName } from "../Environments/names";
+
+/** Folders first, then names in natural order ("2" before "10"); the tree's order everywhere. */
+const byFolderThenName = (a: Entry, b: Entry) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name, undefined, { numeric: true });
+
+const isHurl = (entry: Entry) => !entry.isDirectory && !environmentFileKind(entry.name);
 
 export interface Entry {
   path: string;
@@ -37,7 +43,6 @@ interface State {
   /** Recently opened collection folders, newest first. */
   recent: string[];
   /** Method of each single-request file as saved on disk, where the grammar derives it. */
-  methods: Record<string, string>;
 }
 
 const recentKey = "hurli.recentFolders";
@@ -62,12 +67,12 @@ export class Collections {
     loadingFile: null,
     documentError: null,
     recent: [],
-    methods: {},
   });
 
   protected generation = 0;
   protected fileRequest = 0;
-  protected loadingDirectories = new Set<string>();
+  /** Folder reads in flight, so a second request for the same folder waits on the first. */
+  protected loadingDirectories = new Map<string, Promise<void>>();
   protected unlistenClose: (() => void) | null = null;
   protected unwatch: UnwatchFn | null = null;
   protected disposed = false;
@@ -180,9 +185,16 @@ export class Collections {
     return true;
   }
 
+  /** Bumped when the watcher sees files change on disk (not when the tree merely loads a folder), for Environments. */
+  public readonly changed = new Signal(0);
+
+  /** Asked before every save; false keeps the edits unsaved. Environments sets it to warn about secrets files git doesn't ignore. */
+  public confirmSave: (document: DocumentController) => Promise<boolean> = async () => true;
+
   /** Saves, and on a disk conflict lets the user overwrite, reload the disk version, or keep editing. */
   public async save(document: DocumentController): Promise<void> {
     if (document.untitled) return this.saveUntitled(document);
+    if (!await this.confirmSave(document)) return;
     if (await document.save() !== "conflict") return;
     const choice = await message(`“${document.name}” changed on disk after Hurli opened it. Overwrite it with your edits, or reload the disk version? Reloading can be undone with ${/Mac/.test(navigator.platform) ? "Cmd" : "Ctrl"}+Z.`, {
       title: "File changed on disk", kind: "warning", buttons: { yes: "Overwrite", no: "Reload from disk", cancel: "Keep editing" },
@@ -222,7 +234,9 @@ export class Collections {
         defaultPath: this.state.get().root ?? undefined,
       });
       if (selected === null) return;
-      const entries = await this.readEntries(selected);
+      // Opening also brings every file's contents local in the background (iCloud may have evicted them; see Rust's prefetch).
+      const directories = await this.scan(selected, true);
+      const entries = directories[selected] ?? [];
       const same = selected === this.state.get().root; // reopening the current folder refreshes it and keeps tabs
       if (!same && this.hasUnsavedChanges() && !await confirm("Opening another folder closes your open files, and their unsaved edits will be lost.", {
         title: "Discard unsaved changes?", kind: "warning", okLabel: "Discard and open", cancelLabel: "Keep editing",
@@ -230,11 +244,12 @@ export class Collections {
       this.generation++;
       this.fileRequest++;
       this.loadingDirectories.clear();
+      this.pendingExpand.clear();
       const recent = [selected, ...this.state.get().recent.filter((folder) => folder !== selected)].slice(0, 8);
       this.saveRecent(recent);
       this.state.set({
         root: selected,
-        directories: { [selected]: entries },
+        directories,
         expanded: [],
         opening: true,
         error: null,
@@ -243,11 +258,9 @@ export class Collections {
         loadingFile: null,
         documentError: null,
         recent,
-        methods: {},
       });
       void this.watchRoot(selected);
-      void this.labelMethods(entries);
-      const files = entries.filter((entry) => !entry.isDirectory);
+      const files = entries.filter(isHurl);
       if (files.length === 1 && !same) await this.openFile(files[0]);
       this.ensureTab();
     } catch (error) {
@@ -296,40 +309,19 @@ export class Collections {
     }
   }
 
-  /** Labels single-request files with their method, read from disk. Multi-entry and invalid files get no label. */
-  // ponytail: rereads every listed file on each refresh; key by mtime if large collections make this slow.
-  protected async labelMethods(entries: Entry[]): Promise<void> {
-    const generation = this.generation;
-    const found = await Promise.all(entries.filter((entry) => !entry.isDirectory).map(async ({ path }): Promise<[string, string | null]> => {
-      try {
-        const bytes = await readFile(path);
-        if (bytes.byteLength > 64 * 1024) return [path, null];
-        const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/\r\n/g, "\n");
-        return [path, (await this.parser.projectMethod(source))?.method ?? null];
-      } catch {
-        return [path, null];
-      }
-    }));
-    if (generation !== this.generation) return;
-    this.state.update((state) => {
-      const methods = { ...state.methods };
-      for (const [path, method] of found) {
-        if (method) methods[path] = method;
-        else delete methods[path];
-      }
-      return { ...state, methods };
-    });
+  public expandDirectory(path: string): Promise<void> {
+    if (this.state.get().directories[path]) return Promise.resolve();
+    const loading = this.loadingDirectories.get(path) ?? this.loadDirectory(path);
+    this.loadingDirectories.set(path, loading);
+    return loading;
   }
 
-  public async expandDirectory(path: string): Promise<void> {
-    if (this.state.get().directories[path] || this.loadingDirectories.has(path)) return;
+  protected async loadDirectory(path: string): Promise<void> {
     const generation = this.generation;
-    this.loadingDirectories.add(path);
     try {
       const entries = await this.readEntries(path);
       if (generation !== this.generation) return;
       this.state.update((state) => ({ ...state, directories: { ...state.directories, [path]: entries }, error: null }));
-      void this.labelMethods(entries);
     } catch {
       if (generation !== this.generation) return;
       this.state.update((state) => ({ ...state, error: "Could not read that folder. Check its permissions, then collapse and expand it to retry." }));
@@ -345,16 +337,11 @@ export class Collections {
     const request = ++this.fileRequest;
     this.state.update((state) => ({ ...state, loadingFile: entry.path, documentError: null }));
     try {
-      const info = await stat(entry.path);
-      if (info.size > 2 * 1024 * 1024) {
-        throw new Error("This file is larger than the 2 MB editor limit.");
-      }
-      const bytes = await readFile(entry.path);
-      if (bytes.byteLength > 2 * 1024 * 1024) throw new Error("This file is larger than the 2 MB editor limit.");
-      const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      // One round trip: Rust checks the size limit and UTF-8, and reports read-only.
+      const { source, readOnly } = await invoke<{ source: string; readOnly: boolean }>("read_document", { path: entry.path });
       if (request !== this.fileRequest) return;
-      const document = new DocumentController(entry.path, entry.name, source, this.parser);
-      document.readOnly = info.readonly;
+      const document = new DocumentController(entry.path, entry.name, source, this.parser, environmentFileKind(entry.name) ? "env" : "hurl");
+      document.readOnly = readOnly;
       this.state.update((state) => {
         // The lone empty Untitled the app starts with (see ensureTab) gives way to the first file opened.
         const [only] = state.tabs;
@@ -373,9 +360,24 @@ export class Collections {
     }
   }
 
+  /** Folders asked to open whose entries are still loading; collapsing one before they arrive cancels it. */
+  protected pendingExpand = new Set<string>();
+
+  /**
+   * Opens or closes a folder. An unloaded folder opens only once its entries are read, so the tree's open animation
+   * runs straight to its final height instead of to "Loading…" and then jumping.
+   */
   public setExpanded(path: string, open: boolean): void {
-    this.state.update((state) => ({ ...state, expanded: open ? [...new Set([...state.expanded, path])] : state.expanded.filter((folder) => folder !== path) }));
-    if (open) void this.expandDirectory(path);
+    const mark = (open: boolean) => this.state.update((state) => ({ ...state, expanded: open ? [...new Set([...state.expanded, path])] : state.expanded.filter((folder) => folder !== path) }));
+    if (!open) {
+      this.pendingExpand.delete(path);
+      return mark(false);
+    }
+    if (this.state.get().directories[path]) return mark(true);
+    this.pendingExpand.add(path);
+    void this.expandDirectory(path).finally(() => {
+      if (this.pendingExpand.delete(path)) mark(true); // false when collapsed (or another folder opened) meanwhile
+    });
   }
 
   /** Moves a file or folder into `directory`, optionally renaming it. Open documents, loaded and expanded folders follow it. */
@@ -497,6 +499,15 @@ export class Collections {
     }
   }
 
+  /** Creates the empty environment file `name` (e.g. `.env.staging`) at the collection root and opens it. */
+  public async createEnvironment(name: string): Promise<void> {
+    const { root } = this.state.get();
+    if (!root) throw new Error("Open a collection first.");
+    const path = await invoke<string>("create_document", { directory: root, name });
+    await this.refreshDirectories();
+    await this.openFile({ path, name, isDirectory: false });
+  }
+
   // create_document never overwrites, so try "<base>.hurl", "<base> 2.hurl", … until a name is free.
   protected async createUnique(directory: string, base: string): Promise<Entry> {
     for (let attempt = 1; ; attempt++) {
@@ -517,6 +528,7 @@ export class Collections {
     try {
       // ponytail: rechecks every open document on any change; filter by event.paths if many files stay open.
       const unwatch = await watch(root, () => {
+        this.changed.update((count) => count + 1);
         void this.refreshDirectories();
         for (const document of this.state.get().tabs) void document.checkDisk();
       }, { recursive: true, delayMs: 300 });
@@ -527,35 +539,39 @@ export class Collections {
     }
   }
 
-  // ponytail: rereads every loaded folder on any change; narrow to the event's parent folders if big trees get slow.
+  /** Re-scans the whole collection (one Rust walk) after a change on disk. */
   protected async refreshDirectories(): Promise<void> {
     const generation = this.generation;
-    const folders = Object.keys(this.state.get().directories);
-    const fresh = await Promise.all(folders.map((folder) => this.readEntries(folder).then((entries) => entries, () => null)));
+    const root = this.state.get().root;
+    if (!root) return;
+    const directories = await this.scan(root).catch(() => null);
     if (generation !== this.generation) return;
-    this.state.update((state) => {
-      const directories = { ...state.directories };
-      folders.forEach((folder, index) => {
-        const entries = fresh[index];
-        if (entries) directories[folder] = entries;
-        else delete directories[folder]; // folder was deleted or renamed
-      });
-      const missing = !!state.root && !directories[state.root];
-      return { ...state, directories, error: missing ? missingRoot : state.error === missingRoot ? null : state.error };
-    });
-    void this.labelMethods(fresh.flatMap((entries) => entries ?? []));
+    this.state.update((state) => directories
+      ? { ...state, directories, error: state.error === missingRoot ? null : state.error }
+      : { ...state, directories: {}, error: missingRoot });
+  }
+
+  /**
+   * Every folder of the collection with its sorted entries, from one Rust walk, so folders open with their contents
+   * already known. ponytail: reads the whole tree up front; go back to per-folder reads if huge collections open slowly.
+   */
+  protected async scan(root: string, prefetch = false): Promise<Record<string, Entry[]>> {
+    const tree = await invoke<Record<string, Entry[]>>("scan_collection", { root, prefetch });
+    for (const entries of Object.values(tree)) entries.sort(byFolderThenName);
+    return tree;
   }
 
   protected async readEntries(path: string): Promise<Entry[]> {
     const entries = await readDir(path);
     const visible = entries.filter((entry) =>
-      !entry.isSymlink && !entry.name.startsWith(".hurli-deleted-") && (entry.isDirectory || (entry.isFile && entry.name.toLowerCase().endsWith(".hurl"))),
+      // Hidden folders (.git) stay out, as in Rust's environment discovery; dot-files show only as environment files.
+      !entry.isSymlink && !entry.name.startsWith(".hurli-deleted-") && (entry.isDirectory ? !entry.name.startsWith(".") && entry.name !== "node_modules" : entry.isFile && isEditableName(entry.name)),
     );
     const children = await Promise.all(visible.map(async (entry) => ({
       path: await join(path, entry.name),
       name: entry.name,
       isDirectory: entry.isDirectory,
     })));
-    return children.sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    return children.sort(byFolderThenName);
   }
 }

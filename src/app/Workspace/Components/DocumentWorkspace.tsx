@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useService, useSignal } from "@artisansdk/architect/react";
 import { useWorkbench } from "@artisansdk/workbench/react";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { FileCode2, Lock, Play, RefreshCw, Save, Search, Square } from "lucide-react";
+import { Lock, Play, RefreshCw, Save, Search, Square } from "lucide-react";
 import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
 import { Collections } from "../../Collections/Collections";
 import { RenameField } from "../../Collections/Components/RenameField";
@@ -10,6 +10,8 @@ import { DocumentController } from "../../Editor/DocumentController";
 import { RawHurlEditor } from "../../Editor/RawHurlEditor";
 import { Execution } from "../../Execution/Execution";
 import { ResponsePane } from "../../Execution/ResponsePane";
+import { EnvironmentPicker } from "../../Environments/EnvironmentPicker";
+import { FileIcon } from "../../Collections/Components/FileIcon";
 
 export function DocumentWorkspace({ document }: { document: DocumentController }) {
   const { dirty } = useSignal(document.changes);
@@ -39,7 +41,7 @@ export function DocumentWorkspace({ document }: { document: DocumentController }
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex min-h-12 items-center gap-3 border-b border-border px-4 text-sm">
-        <FileCode2 size={16} aria-hidden="true" />
+        <FileIcon name={document.name} size={16} />
         <h1 className="flex min-w-0 font-medium">
           {document.untitled ? (
             <span className="min-w-0 truncate py-0.5" tabIndex={0} data-tooltip="Not saved yet. Saving creates it at the collection’s top level, where you can rename it">{document.name}</span>
@@ -62,7 +64,8 @@ export function DocumentWorkspace({ document }: { document: DocumentController }
         <button type="button" className="request-button" disabled={!dirty || saving} aria-keyshortcuts="Meta+S Control+S" data-tooltip="Save current file (Cmd+S or Ctrl+S)" onClick={() => void collections.save(document)}>
           <Save size={14} aria-hidden="true" /> {saving ? "Saving…" : "Save"}
         </button>
-        {active ? <button type="button" className="request-button" onClick={() => void execution.cancel()}>
+        {document.kind === "hurl" && <EnvironmentPicker />}
+        {document.kind === "env" ? null : active ? <button type="button" className="request-button" onClick={() => void execution.cancel()}>
           <Square size={14} aria-hidden="true" /> Cancel{active.path !== document.path && " run"}
         </button> : <button type="button" className="request-button" aria-keyshortcuts="Meta+Enter Control+Enter" data-tooltip="Send current source (Cmd/Meta+Enter or Ctrl+Enter)" onClick={() => void execution.send(document)}>
           <Play size={14} aria-hidden="true" /> Send
@@ -72,6 +75,8 @@ export function DocumentWorkspace({ document }: { document: DocumentController }
         </button>}
       </header>
       {error && <p role="alert" className="border-b border-border px-4 py-2 text-sm">{error}</p>}
+      {/* Environment files are edited, never sent, so they get the editor alone. */}
+      {document.kind === "env" ? <div className="flex min-h-0 flex-1 flex-col"><RawHurlEditor document={document} /></div> :
       <Group orientation="vertical" className="min-h-0 flex-1" id="request-response" defaultLayout={split.defaultLayout} onLayoutChanged={split.onLayoutChanged}>
         <Panel id="request-source" defaultSize="64%" minSize={80} className="flex min-h-0 flex-col">
           <RawHurlEditor document={document} />
@@ -80,7 +85,7 @@ export function DocumentWorkspace({ document }: { document: DocumentController }
         <Panel id="request-response-body" defaultSize="36%" minSize={100}>
           <ResponsePane key={document.path} document={document} />
         </Panel>
-      </Group>
+      </Group>}
     </div>
   );
 }

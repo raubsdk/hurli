@@ -7,7 +7,9 @@ import { useWorkbench } from "@artisansdk/workbench/react";
 import { Menu, MenuItem, Popover } from "react-aria-components";
 import { Button } from "../../../components/ui/button";
 import { Collapsible, CollapsibleContent } from "../../../components/ui/collapsible";
-import { ChevronRight, FileCode2, FilePlus2, Folder, FolderOpen, FolderPlus, X } from "lucide-react";
+import { ChevronRight, FilePlus2, Folder, FolderOpen, FolderPlus, SlidersHorizontal, X } from "lucide-react";
+import { FileIcon } from "./FileIcon";
+import { NewEnvironmentField } from "./NewEnvironmentField";
 import { FileContextMenu } from "./FileContextMenu";
 import { DraggableFileRow, DragSource } from "./DraggableFileRow";
 import { Collections, within, type Entry } from "../Collections";
@@ -30,7 +32,7 @@ type Dragged = { entry: Entry; parent: string }; // a DragSource's data
 
 export function Tree() {
   const collections = useService(Collections);
-  const { root, directories, expanded, opening, error, document, recent, methods } = useSignal(collections.state);
+  const { root, directories, expanded, opening, error, document, recent } = useSignal(collections.state);
   const workbench = useWorkbench();
   const [dragged, setDragged] = useState<{ path: string; parent: string; isDirectory: boolean } | null>(null);
   const [moving, setMoving] = useState(false);
@@ -79,6 +81,9 @@ export function Tree() {
   const typed = useRef({ text: "", at: 0 });
   const toastError = (error: unknown) => workbench.toast(error instanceof Error ? error.message : String(error), { variant: "negative" });
   // New request / New folder at the collection root, from the header buttons or a right-click on the tree's empty space.
+  // New environment never creates a placeholder file: it asks for the name first, at the root (see NewEnvironmentField).
+  const [naming, setNaming] = useState(false);
+  const newEnvironment = () => setNaming(true);
   function create(kind: "file" | "folder") {
     setCreating(true);
     const made = kind === "file" ? collections.createUntitled().then((path) => { workbench.activate("requests"); return path; }) : collections.createFolder();
@@ -117,6 +122,11 @@ export function Tree() {
   }
 
   useEffect(clearHover, [root]);
+  // The whole collection is loaded up front, but a folder's rows mount only once it has been opened (and stay, so it
+  // can animate closed). Mounting every collapsed folder made each state change, like opening a file, re-render the
+  // entire collection with its drag hooks.
+  const opened = useRef(new Set<string>());
+  useEffect(() => { opened.current.clear(); }, [root]);
   useEffect(() => () => {
     if (expandTimer.current !== null) clearTimeout(expandTimer.current);
   }, []);
@@ -133,7 +143,7 @@ export function Tree() {
     const label = dragged.path.split(/[\\/]/).pop();
     return (
       <div key="drop-silhouette" className={`file-tree-button file-tree-silhouette${indent ? " ml-4" : ""}`} aria-hidden="true">
-        {dragged.isDirectory ? <><ChevronRight size={16} /><Folder size={16} /></> : <FileCode2 size={16} />}
+        {dragged.isDirectory ? <><ChevronRight size={16} /><Folder size={16} /></> : <FileIcon name={label ?? ""} size={16} />}
         <span className="min-w-0 truncate">{label}</span>
       </div>
     );
@@ -159,13 +169,15 @@ export function Tree() {
     const children = directories[entry.path];
     if (entry.isDirectory) {
       const isOpen = expanded.includes(entry.path);
+      if (isOpen) opened.current.add(entry.path);
+      const mounted = opened.current.has(entry.path);
       return (
         <Collapsible
           key={entry.path}
           isExpanded={isOpen}
           onExpandedChange={(open) => { if (!justDragged.current) collections.setExpanded(entry.path, open); }}
         >
-          <FileContextMenu entry={entry} disabled={moving} startRenaming={entry.path === untitled} onRenameEnd={() => setUntitled(null)} onCreated={setUntitled}>
+          <FileContextMenu entry={entry} disabled={moving} startRenaming={entry.path === untitled} onRenameEnd={() => setUntitled(null)} onCreated={setUntitled} onNewEnvironment={newEnvironment}>
             <DropDir directory={entry.path} depth={depth + 1} className="file-tree-drop-zone"><DragSource entry={entry} parent={parent} disabled={moving}>
               <Button slot="trigger" data-tooltip={entry.name} data-path={entry.path} data-name={entry.name}>
                 <ChevronRight size={16} aria-hidden="true" className="file-tree-chevron" style={{ transform: isOpen ? "rotate(90deg)" : undefined }} />
@@ -177,19 +189,18 @@ export function Tree() {
           {!isOpen && dropTarget === entry.path && silhouette(true)}
           <CollapsibleContent>
             <DropDir directory={entry.path} depth={depth + 1} className="ml-4 flex min-w-0 flex-col">
-              {children && renderChildren(entry.path, children, depth + 1)}
-              {children?.length === 0 && <p className="px-2 py-2 text-xs text-muted">Empty folder</p>}
-              {!children && !error && <p role="status" className="px-2 py-2 text-xs text-muted">Loading…</p>}
+              {mounted && children && renderChildren(entry.path, children, depth + 1)}
+              {mounted && children?.length === 0 && <p className="px-2 py-2 text-xs text-muted">Empty folder</p>}
+              {mounted && !children && !error && <p role="status" className="px-2 py-2 text-xs text-muted">Loading…</p>}
             </DropDir>
           </CollapsibleContent>
         </Collapsible>
       );
     }
     return (
-      <FileContextMenu key={entry.path} entry={entry} disabled={moving} startRenaming={entry.path === untitled} onRenameEnd={() => setUntitled(null)}>
+      <FileContextMenu key={entry.path} entry={entry} disabled={moving} startRenaming={entry.path === untitled} onRenameEnd={() => setUntitled(null)} onNewEnvironment={newEnvironment}>
         <DraggableFileRow
           entry={entry}
-          method={methods[entry.path]}
           parent={parent}
           isCurrent={document?.path === entry.path}
           disabled={moving}
@@ -269,14 +280,16 @@ export function Tree() {
       {root && (
         <nav aria-label="Collection files" className="mt-4" onKeyDown={navigate}>
           <DropDir directory={root} depth={0} className="flex min-w-0 flex-col">
-            {entries.length ? renderChildren(root, entries, 0) : <p className="py-4 text-muted">No Hurl files in this folder.</p>}
+            {naming && <NewEnvironmentField close={() => setNaming(false)} />}
+            {entries.length ? renderChildren(root, entries, 0) : !naming && <p className="py-4 text-muted">No Hurl files in this folder.</p>}
           </DropDir>
         </nav>
       )}
       <span ref={menuAnchor} aria-hidden="true" style={{ position: "fixed", left: menuAt?.x ?? 0, top: menuAt?.y ?? 0, width: 1, height: 1, pointerEvents: "none" }} />
       <Popover triggerRef={menuAnchor} isOpen={menuAt !== null} onOpenChange={(open) => { if (!open) setMenuAt(null); }} placement="bottom start" offset={2} className="file-context-popover">
-        <Menu aria-label="Collection actions" autoFocus="first" className="file-context-menu" onAction={(key) => { setMenuAt(null); create(key === "folder" ? "folder" : "file"); }}>
+        <Menu aria-label="Collection actions" autoFocus="first" className="file-context-menu" onAction={(key) => { setMenuAt(null); if (key === "environment") newEnvironment(); else create(key === "folder" ? "folder" : "file"); }}>
           <MenuItem id="file" textValue="New request" className="file-context-item"><FilePlus2 size={16} aria-hidden="true" />New request</MenuItem>
+          <MenuItem id="environment" textValue="New environment" className="file-context-item"><SlidersHorizontal size={16} aria-hidden="true" />New environment</MenuItem>
           <MenuItem id="folder" textValue="New folder" className="file-context-item"><FolderPlus size={16} aria-hidden="true" />New folder</MenuItem>
         </Menu>
       </Popover>
