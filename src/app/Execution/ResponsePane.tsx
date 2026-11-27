@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ChevronRight, Copy, Download, Maximize2, Minimize2, Search, WrapText } from "lucide-react";
+import { ChevronRight, ChevronUp, Copy, Download, Maximize2, Minimize2, Minus, Search, WrapText } from "lucide-react";
 import { openSearchPanel } from "@codemirror/search";
 import type { EditorView } from "@codemirror/view";
 import { useService, useSignal } from "@artisansdk/architect/react";
@@ -8,6 +8,7 @@ import { useWorkbench } from "@artisansdk/workbench/react";
 import { invoke } from "@tauri-apps/api/core";
 import { DocumentController } from "../Editor/DocumentController";
 import { Execution } from "./Execution";
+import { EditorSettings, type ResponseView } from "../Preferences/EditorSettings";
 import { Select } from "../../components/ui/select";
 import { Collapsible, CollapsibleContent } from "../../components/ui/collapsible";
 import { Button as AriaButton, Tab, TabList, TabPanel, Tabs } from "react-aria-components";
@@ -30,17 +31,22 @@ function suggestedName(url: string, contentType: string): string {
   return extension ? `${name}.${extension}` : name;
 }
 
-export function ResponsePane({ document }: { document: DocumentController }) {
+/** `minimized`: collapsed to this toolbar; `onToggleMinimized` collapses or restores the panel (DocumentWorkspace owns it). */
+export function ResponsePane({ document, minimized = false, onToggleMinimized }: { document: DocumentController; minimized?: boolean; onToggleMinimized?: () => void }) {
   const execution = useService(Execution);
   const workbench = useWorkbench();
-  const { active, results } = useSignal(execution.state);
+  const { active, results, focus } = useSignal(execution.state);
   const { version } = useSignal(document.changes);
   const record = results[document.path];
   const [selected, setSelected] = useState(0);
-  const [view, setView] = useState("body");
-  const [format, setFormat] = useState<BodyFormat>("rendered");
   const [expanded, setExpanded] = useState(false);
-  const [wrap, setWrap] = useState(true);
+  // Wrap, tab and body format are preferences (EditorSettings, saved on this device), so they survive this pane
+  // unmounting (leaving for Settings, switching tabs) and restarts.
+  const editorSettings = useService(EditorSettings);
+  const { responseWrap: wrap, responseView: view, responseFormat: format } = useSignal(editorSettings.state);
+  const setWrap = (next: boolean) => editorSettings.set({ responseWrap: next });
+  const setView = (next: string) => editorSettings.set({ responseView: next as ResponseView });
+  const setFormat = (next: BodyFormat) => editorSettings.set({ responseFormat: next });
   // A view transition morphs the pane between its slot and the window, crossfading snapshots of the two layouts, so
   // nothing reflows or stretches mid-animation. Timing and anchoring live in App.css (::view-transition-*(response-pane)).
   function toggle(next: boolean) {
@@ -58,6 +64,13 @@ export function ResponsePane({ document }: { document: DocumentController }) {
   const calls = record?.result?.entries.flatMap((entry) => entry.calls.map((call, index) => ({ ...call, entry, index }))) ?? [];
   const position = Math.min(selected, calls.length - 1);
   const call = calls[position];
+  // A card's "View response": show that request's (first) call, restoring the panel if it's minimized.
+  useEffect(() => {
+    if (!focus || focus.path !== document.path) return;
+    const at = calls.findIndex((item) => item.entry.index === focus.entry);
+    if (at >= 0) setSelected(at);
+    if (minimized) onToggleMinimized?.();
+  }, [focus?.seq]); // eslint-disable-line react-hooks/exhaustive-deps -- runs once per request
   const response = call?.response;
   const body = useBody(record?.id, response);
   const contentType = [...(response?.headers ?? [])].reverse().find((header) => header.name.toLowerCase() === "content-type")?.value ?? "";
@@ -113,7 +126,7 @@ export function ResponsePane({ document }: { document: DocumentController }) {
         {record && !running && record.version !== version && <span className="text-xs text-muted">Source changed since this run</span>}
         {calls.length > 1 && (
           <Select aria-label="Response entry" value={String(position)} onChange={(value) => setSelected(Number(value))}
-            options={calls.map((item, index) => ({ value: String(index), label: `Entry ${item.entry.index}, call ${item.index + 1} · ${item.response.status}` }))} />
+            options={calls.map((item, index) => ({ value: String(index), label: `Request ${item.entry.index}${item.entry.calls.length > 1 ? `, call ${item.index + 1}` : ""} · ${item.response.status}` }))} />
         )}
         {view === "body" && formats.length > 0 && <Select aria-label="Body formatting" value={shown} onChange={setFormat} options={formats} />}
         {response && <TabList aria-label="Response view" className="response-tabs ml-auto">
@@ -136,7 +149,11 @@ export function ResponsePane({ document }: { document: DocumentController }) {
             <Download size={14} aria-hidden="true" />
           </button>
         </>}
-        <button type="button" className={`collection-action ${response ? "" : "ml-auto"}`} aria-pressed={expanded} aria-label={expanded ? "Restore response panel" : "Expand response panel"} data-tooltip={expanded ? "Restore (Esc)" : "Expand"} onClick={() => toggle(!expanded)}>
+        {!expanded && onToggleMinimized && <button type="button" className={`collection-action ${response ? "" : "ml-auto"}`} aria-pressed={minimized}
+          aria-label={minimized ? "Restore response panel" : "Minimize response panel"} data-tooltip={minimized ? "Restore" : "Minimize"} onClick={onToggleMinimized}>
+          {minimized ? <ChevronUp size={14} aria-hidden="true" /> : <Minus size={14} aria-hidden="true" />}
+        </button>}
+        <button type="button" className={`collection-action ${!response && (expanded || !onToggleMinimized) ? "ml-auto" : ""}`} aria-pressed={expanded} aria-label={expanded ? "Restore response panel" : "Expand response panel"} data-tooltip={expanded ? "Restore (Esc)" : "Expand"} onClick={() => toggle(!expanded)}>
           {expanded ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
         </button>
       </header>

@@ -3,7 +3,7 @@ import { useService, useSignal } from "@artisansdk/architect/react";
 import { useWorkbench } from "@artisansdk/workbench/react";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { Lock, Play, RefreshCw, Save, Search, Square } from "lucide-react";
-import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
+import { Group, Panel, Separator, useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import { Collections } from "../../Collections/Collections";
 import { RenameField } from "../../Collections/Components/RenameField";
 import { DocumentController } from "../../Editor/DocumentController";
@@ -12,6 +12,8 @@ import { Execution } from "../../Execution/Execution";
 import { ResponsePane } from "../../Execution/ResponsePane";
 import { EnvironmentPicker } from "../../Environments/EnvironmentPicker";
 import { FileIcon } from "../../Collections/Components/FileIcon";
+import { VisualRequestEditor } from "../../Editor/Visual/VisualRequestEditor";
+import { EditorSettings } from "../../Preferences/EditorSettings";
 
 export function DocumentWorkspace({ document }: { document: DocumentController }) {
   const { dirty } = useSignal(document.changes);
@@ -23,6 +25,27 @@ export function DocumentWorkspace({ document }: { document: DocumentController }
   const workbench = useWorkbench();
   const external = useSignal(document.external);
   const deleted = useSignal(document.deleted);
+  // The response panel minimizes to its toolbar (its − button, or dragging it below its minimum) and restores.
+  const responsePanel = usePanelRef();
+  const [minimized, setMinimized] = useState(false);
+  const toggleMinimized = () => {
+    const panel = responsePanel.current;
+    if (panel?.isCollapsed()) panel.expand();
+    else panel?.collapse();
+  };
+  const editorSettings = useService(EditorSettings);
+  const { mode } = useSignal(editorSettings.state);
+  // Environment files are always Raw. Switching only swaps the view: it never touches the source.
+  const visual = document.kind === "hurl" && mode === "visual";
+  const editInRaw = (from: number, to: number) => {
+    editorSettings.set({ mode: "raw" });
+    document.reveal(from, to);
+  };
+  const find = () => {
+    if (!visual) return void document.find();
+    editorSettings.set({ mode: "raw" }); // Find searches the source, which only Raw shows
+    requestAnimationFrame(() => document.find());
+  };
   const [renaming, setRenaming] = useState(false);
 
   async function reload() {
@@ -58,7 +81,11 @@ export function DocumentWorkspace({ document }: { document: DocumentController }
           <Lock size={12} aria-hidden="true" /> Read-only
         </span>}
         {dirty && <span className="text-xs text-muted">Unsaved changes</span>}
-        <button type="button" className="collection-action ml-auto" aria-label="Find in request" aria-keyshortcuts="Meta+F Control+F" data-tooltip={`Find in request (${/Mac/.test(navigator.platform) ? "⌘F" : "Ctrl+F"})`} onClick={() => document.find()}>
+        {document.kind === "hurl" && <div className="mode-switch ml-auto" role="group" aria-label="Editor">
+          <button type="button" aria-pressed={visual} data-tooltip="Edit requests as forms" onClick={() => editorSettings.set({ mode: "visual" })}>Visual</button>
+          <button type="button" aria-pressed={!visual} data-tooltip="Edit the Hurl source" onClick={() => editorSettings.set({ mode: "raw" })}>Raw</button>
+        </div>}
+        <button type="button" className={`collection-action ${document.kind === "hurl" ? "" : "ml-auto"}`} aria-label="Find in request" aria-keyshortcuts="Meta+F Control+F" data-tooltip={`Find in request (${/Mac/.test(navigator.platform) ? "⌘F" : "Ctrl+F"})`} onClick={find}>
           <Search size={14} aria-hidden="true" />
         </button>
         <button type="button" className="request-button" disabled={!dirty || saving} aria-keyshortcuts="Meta+S Control+S" data-tooltip="Save current file (Cmd+S or Ctrl+S)" onClick={() => void collections.save(document)}>
@@ -79,11 +106,13 @@ export function DocumentWorkspace({ document }: { document: DocumentController }
       {document.kind === "env" ? <div className="flex min-h-0 flex-1 flex-col"><RawHurlEditor document={document} /></div> :
       <Group orientation="vertical" className="min-h-0 flex-1" id="request-response" defaultLayout={split.defaultLayout} onLayoutChanged={split.onLayoutChanged}>
         <Panel id="request-source" defaultSize="64%" minSize={80} className="flex min-h-0 flex-col">
-          <RawHurlEditor document={document} />
+          {visual ? <VisualRequestEditor document={document} onEditInRaw={editInRaw} /> : <RawHurlEditor document={document} />}
         </Panel>
         <Separator className="response-divider" aria-label="Resize response panel" data-tooltip="Resize response panel" />
-        <Panel id="request-response-body" defaultSize="36%" minSize={100}>
-          <ResponsePane key={document.path} document={document} />
+        {/* Collapsed: the response toolbar (32 px buttons + 6 px padding each side + 1 px border = 45 px) and 4 px below it. */}
+        <Panel id="request-response-body" defaultSize="36%" minSize={100} collapsible collapsedSize={49} panelRef={responsePanel}
+          onResize={() => setMinimized(responsePanel.current?.isCollapsed() ?? false)}>
+          <ResponsePane key={document.path} document={document} minimized={minimized} onToggleMinimized={toggleMinimized} />
         </Panel>
       </Group>}
     </div>

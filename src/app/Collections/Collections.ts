@@ -142,6 +142,7 @@ export class Collections {
     // The key never repeats, so a closed request's results can't attach to a new one.
     const document = new DocumentController(`untitled:${++this.untitledKeys}`, number === 1 ? "Untitled" : `Untitled ${number}`, "", this.parser);
     document.untitled = true;
+    document.environmentVariables = () => this.variables.get();
     document.directory = root;
     this.fileRequest++;
     this.state.update((state) => ({ ...state, tabs: [...state.tabs, document], document, loadingFile: null, documentError: null }));
@@ -184,6 +185,9 @@ export class Collections {
     this.ensureTab();
     return true;
   }
+
+  /** The chosen environment's variable names, for `{{` completion. Environments keeps it current. */
+  public readonly variables = new Signal<string[]>([]);
 
   /** Bumped when the watcher sees files change on disk (not when the tree merely loads a folder), for Environments. */
   public readonly changed = new Signal(0);
@@ -342,6 +346,7 @@ export class Collections {
       if (request !== this.fileRequest) return;
       const document = new DocumentController(entry.path, entry.name, source, this.parser, environmentFileKind(entry.name) ? "env" : "hurl");
       document.readOnly = readOnly;
+      document.environmentVariables = () => this.variables.get();
       this.state.update((state) => {
         // The lone empty Untitled the app starts with (see ensureTab) gives way to the first file opened.
         const [only] = state.tabs;

@@ -76,6 +76,7 @@ export class WorkspacePlugin extends Plugin {
       keywords: ["search"],
       run: () => {
         const document = active();
+        if (document && document.kind === "hurl" && this.editor.state.get().mode === "visual") this.editor.set({ mode: "raw" }); // Find searches the source
         if (!document || document.find()) return;
         // The editor mounts when the requests screen renders.
         workbench.activate("requests");
@@ -93,6 +94,12 @@ export class WorkspacePlugin extends Plugin {
       label: "Open settings",
       keywords: ["preferences", "appearance"],
       run: () => workbench.activate("settings"),
+    });
+    workbench.command({
+      id: "editor.mode",
+      label: "Switch between Visual and Raw editor",
+      keywords: ["visual", "raw", "form", "source", "pretty"],
+      run: () => this.editor.set({ mode: this.editor.state.get().mode === "visual" ? "raw" : "visual" }),
     });
     workbench.command({
       id: "editor.wrap",
@@ -117,8 +124,8 @@ export class WorkspacePlugin extends Plugin {
       if (!(isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey || event.isComposing) return;
       const command = shortcuts[event.key.toLowerCase()];
       if (!command || workbench.activeModalId) return;
-      // Find inside the response viewer searches the response, through CodeMirror's own keymap.
-      if (command === "editor.find" && event.target instanceof Element && event.target.closest(".response-viewer")) return;
+      // Find inside the response viewer or a Visual body searches just that, through CodeMirror's own keymap.
+      if (command === "editor.find" && event.target instanceof Element && event.target.closest(".response-viewer, .visual-body")) return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) workbench.runCommand(command);

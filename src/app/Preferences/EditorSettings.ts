@@ -3,14 +3,27 @@ import { EditorView } from "@codemirror/view";
 
 export const fontSizes = [12, 13, 14, 15, 16] as const;
 export type FontSize = (typeof fontSizes)[number];
-export interface EditorPreferences { fontSize: FontSize; wrap: boolean }
+export type EditorMode = "visual" | "raw";
+export type ResponseView = "body" | "headers" | "timing" | "tests";
+export type ResponseFormat = "rendered" | "pretty" | "raw";
+export interface EditorPreferences {
+  fontSize: FontSize;
+  wrap: boolean;
+  mode: EditorMode;
+  /** The response pane's own choices: its Wrap button, its tab, and how the body is formatted. */
+  responseWrap: boolean;
+  responseView: ResponseView;
+  responseFormat: ResponseFormat;
+}
 
 const storageKey = "hurli.editor";
-const defaults: EditorPreferences = { fontSize: 13, wrap: false };
+const defaults: EditorPreferences = { fontSize: 13, wrap: false, mode: "raw", responseWrap: true, responseView: "body", responseFormat: "rendered" };
+const views: ResponseView[] = ["body", "headers", "timing", "tests"];
+const formats: ResponseFormat[] = ["rendered", "pretty", "raw"];
 
 /**
- * Editor preferences for this device: font size (request editor and response body) and line wrapping (request
- * editor; the response has its own Wrap button). Applied as CSS on the root (see App.css), so every open editor
+ * Editor preferences for this device: font size (request editor and response body), line wrapping (request
+ * editor), whether requests open in Visual or Raw, and the response pane's Wrap, tab and body format (each the last one used). Applied as CSS on the root (see App.css), so every open editor
  * follows without being rebuilt.
  */
 export class EditorSettings {
@@ -22,6 +35,10 @@ export class EditorSettings {
       this.state.set({
         fontSize: fontSizes.includes(saved.fontSize) ? saved.fontSize : defaults.fontSize,
         wrap: typeof saved.wrap === "boolean" ? saved.wrap : defaults.wrap,
+        mode: saved.mode === "visual" || saved.mode === "raw" ? saved.mode : defaults.mode,
+        responseWrap: typeof saved.responseWrap === "boolean" ? saved.responseWrap : defaults.responseWrap,
+        responseView: views.includes(saved.responseView) ? saved.responseView : defaults.responseView,
+        responseFormat: formats.includes(saved.responseFormat) ? saved.responseFormat : defaults.responseFormat,
         notice: null,
       });
     } catch {
@@ -31,14 +48,14 @@ export class EditorSettings {
   }
 
   public set(change: Partial<EditorPreferences>): void {
-    const { fontSize, wrap } = { ...this.state.get(), ...change };
+    const { notice: _, ...preferences } = { ...this.state.get(), ...change };
     let notice: string | null = null;
     try {
-      localStorage.setItem(storageKey, JSON.stringify({ fontSize, wrap }));
+      localStorage.setItem(storageKey, JSON.stringify(preferences));
     } catch {
       notice = "Editor settings changed for this session, but could not be saved.";
     }
-    this.state.set({ fontSize, wrap, notice });
+    this.state.set({ ...preferences, notice });
     this.apply();
   }
 

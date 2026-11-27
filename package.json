@@ -12,6 +12,8 @@
   "dependencies": {
     "@artisansdk/architect": "0.7.4",
     "@artisansdk/workbench": "file:../mulligan/packages/workbench",
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.1",
     "@codemirror/lang-html": "^6.4.12",
     "@codemirror/lang-json": "^6.0.2",
     "@codemirror/lang-xml": "^6.1.0",

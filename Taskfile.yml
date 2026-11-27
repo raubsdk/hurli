@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+silent: true
+dotenv: [ .env ]
+
+tasks:
+  help:
+    desc: List all available tasks
+    aliases: [ default ]
+    cmd: task --list-all --color
+
+  init:
+    desc: Initialize the repo for development.
+    cmds:
+      - bun install
+
+  test:
+    desc: Run the application's test suite.
+    cmds:
+      - bun test
+      - cd src-tauri && cargo test
+
+  test:coverage:
+    desc: Run the application's test suite with code coverage reporting.
+    cmds:
+      - bun test
+      - cd src-tauri && cargo test
+
+  dev:desktop:
+    desc: Run the application in developer mode.
+    cmd: bun tauri dev
+
+  build:preview:
+    desc: Build a preview build of the application.
+    cmd: echo 'Not Implemented' # bun tauri build
+
+  build:release:
+    desc: Build a release of the application.
+    cmd: bun tauri build

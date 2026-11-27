@@ -2,9 +2,15 @@ import { Signal } from "@artisansdk/architect";
 import { EditorState, type Text, type TransactionSpec } from "@codemirror/state";
 import { EditorView, placeholder } from "@codemirror/view";
 import { openSearchPanel, search } from "@codemirror/search";
+import { redo, undo } from "@codemirror/commands";
 import { basicSetup } from "codemirror";
 import { hurlHighlighting } from "./HurlHighlighting";
 import { envSyntax } from "./envLanguage";
+import { patch, type Intent } from "./patches";
+import type { EntryProjection } from "./projection";
+import { templateCompletion, variablesFor } from "./variables";
+
+export type VisualResult = "applied" | "unchanged" | "refused";
 import type { HurlParser } from "./HurlParser";
 import { invoke } from "@tauri-apps/api/core";
 import { readFile } from "@tauri-apps/plugin-fs";
@@ -40,6 +46,9 @@ export class DocumentController {
   protected savedSource: string;
   protected view: EditorView | null = null;
 
+  /** The chosen environment's variable names, for `{{` completion; Collections sets it. */
+  public environmentVariables: () => string[] = () => [];
+
   /** The file was read-only when opened. Editing and sending still work; saving is refused by Rust. */
   public readOnly = false;
   /** A new request with no file yet; `path` is only a tab key. Saving creates its file (see `saveAs`). */
@@ -50,7 +59,7 @@ export class DocumentController {
   /**
    * "env" for an environment file (see Environments/names.ts): plain key=value editing, never sent.
    */
-  public constructor(public path: string, public name: string, source: string, parser?: HurlParser, public readonly kind: "hurl" | "env" = "hurl") {
+  public constructor(public path: string, public name: string, source: string, public readonly parser?: HurlParser, public readonly kind: "hurl" | "env" = "hurl") {
     this.state = EditorState.create({
       doc: source,
       extensions: [
@@ -58,7 +67,15 @@ export class DocumentController {
         searchPanel,
         kind === "env" ? envSyntax : parser ? hurlHighlighting(parser) : [],
         placeholder(kind === "env" ? "name=value" : "GET https://example.com"),
-        EditorState.languageData.of(() => [{ commentTokens: { line: "#" } }]),
+        EditorState.languageData.of(() => [{
+          commentTokens: { line: "#" },
+          // `{{` offers the environment's names and the captures of the requests above the cursor.
+          ...(kind === "hurl" && parser ? { autocomplete: templateCompletion(async (state, pos) => {
+            const entries = (await parser.project(state.doc.toString())) ?? [];
+            const index = Math.max(0, entries.filter((entry) => entry.range.from <= pos).length - 1);
+            return variablesFor(entries, index, this.environmentVariables());
+          }) } : {}),
+        }]),
         // Uniform CRLF uses CodeMirror's separator. Mixed endings retain literal CR
         // characters so opening or changing a method never rewrites other lines.
         EditorState.lineSeparator.of(source.includes("\r\n") && !/(?<!\r)\n/.test(source) ? "\r\n" : "\n"),
@@ -73,9 +90,20 @@ export class DocumentController {
     this.savedSource = source;
   }
 
+  /** A range to select and scroll to when the raw editor mounts (Visual's "Edit in Raw"). */
+  protected pendingReveal: { from: number; to: number } | null = null;
+  /** Visual edits run one at a time, each against a projection of the text it applies to. */
+  protected visualQueue: Promise<unknown> = Promise.resolve();
+
   public mount(parent: HTMLElement): () => void {
     const view = new EditorView({ state: this.state, parent });
     this.view = view;
+    if (this.pendingReveal) {
+      const { from, to } = this.pendingReveal;
+      this.pendingReveal = null;
+      view.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
+      view.focus();
+    }
     return () => {
       this.state = view.state;
       view.destroy();
@@ -97,6 +125,59 @@ export class DocumentController {
       this.state = this.state.update(spec).state;
       this.changes.update(({ version }) => ({ version: version + 1, dirty: !this.state.doc.eq(this.original) }));
     }
+  }
+
+  /** Undo or redo the last change through CodeMirror's history, also when the raw editor isn't shown (Visual). */
+  public history(direction: "undo" | "redo"): boolean {
+    const target = this.view ?? { state: this.state, dispatch: (transaction: TransactionSpec) => this.edit(transaction) };
+    return (direction === "undo" ? undo : redo)(target as EditorView);
+  }
+
+  /** Selects `from`–`to` in the raw editor now, or when it next mounts. */
+  public reveal(from: number, to: number): void {
+    const end = this.state.doc.length;
+    const range = { from: Math.min(from, end), to: Math.min(to, end) };
+    if (!this.view) {
+      this.pendingReveal = range;
+      return;
+    }
+    this.view.dispatch({ selection: { anchor: range.from, head: range.to }, scrollIntoView: true });
+    this.view.focus();
+  }
+
+  /**
+   * Applies a visual edit as one undoable source change. The target is looked up in a projection of the current text,
+   * and if the text changes while that projection is being made, it is made again; a second change in between refuses
+   * the edit. Stale offsets are never applied. Resolves whether the source changed.
+   */
+  /**
+   * "refused" when the edit would turn a readable request into a syntax error (a half-typed capture query, say):
+   * nothing is written, and the field keeps the text, marked, until it reads again.
+   */
+  public applyVisual(intent: Intent): Promise<VisualResult> {
+    const run = async (): Promise<VisualResult> => {
+      if (!this.parser || this.kind !== "hurl") return "unchanged";
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const version = this.changes.get().version;
+        const source = this.state.doc.toString();
+        const entries = await this.parser.project(source);
+        if (!entries) return "unchanged";
+        if (version !== this.changes.get().version) continue; // edited meanwhile: project again
+        const change = patch(entries, source, this.state.lineBreak, intent);
+        if (!change) return "unchanged";
+        const after = await this.parser.project(this.state.update({ changes: change }).state.doc.toString());
+        if (version !== this.changes.get().version) continue;
+        const readOnly = (list: EntryProjection[]) => list.filter((entry) => !entry.editable).length;
+        const count = entries.length + (intent.kind === "addEntry" ? 1 : intent.kind === "removeEntry" ? -1 : 0);
+        if (!after || after.length !== count || readOnly(after) > readOnly(entries)) return "refused";
+        this.edit({ changes: change, userEvent: "input.visual" });
+        return "applied";
+      }
+      return "unchanged";
+    };
+    const result = this.visualQueue.then(run, run);
+    this.visualQueue = result;
+    return result;
   }
 
   public snapshot(): string {

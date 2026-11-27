@@ -28,7 +28,7 @@ export function EnvironmentPicker() {
       {warning && <span className="inline-flex text-[var(--destructive)]" tabIndex={0} role="img" aria-label={warning} data-tooltip={warning}>
         <TriangleAlert size={14} aria-hidden="true" />
       </span>}
-      <Select aria-label="Environment" value={chosen ? `env:${chosen.id}` : NONE}
+      <Select aria-label="Environment" className="header-select" value={chosen ? `env:${chosen.id}` : NONE}
         onChange={(value) => environments.select(value === NONE ? null : value.slice("env:".length))}
         options={[{ value: NONE, label: "No environment" }, ...list.map((environment) => ({ value: `env:${environment.id}`, label: environment.label }))]} />
     </>

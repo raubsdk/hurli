@@ -64,6 +64,7 @@ pub async fn run_hurl(
     source: String,
     root: Option<String>,
     environment: Option<String>,
+    to_entry: Option<usize>,
 ) -> Result<RunResult, String> {
     if source.len() > 2 * 1024 * 1024 {
         return Err("The source exceeds the 2 MB editor limit.".into());
@@ -110,7 +111,7 @@ pub async fn run_hurl(
         active: Arc::clone(&runner.active),
     };
     let environment = environment.as_ref().map(|(root, id)| (root.as_path(), id.as_str()));
-    let (result, folder) = run_snapshot(directory, &source, environment, &mut cancel).await?;
+    let (result, folder) = run_snapshot(directory, &source, environment, to_entry, &mut cancel).await?;
     runner.runs.lock().map_err(|_| "Run state unavailable")?.insert(id, folder);
     Ok(result)
 }
@@ -154,12 +155,47 @@ pub fn release_run(runner: tauri::State<'_, Runner>, run: String) -> Result<(), 
     Ok(())
 }
 
+/// A syntax problem hurlfmt found: its message and, when it names one, the source line (1-based).
+#[derive(serde::Serialize, Debug)]
+pub struct Diagnostic {
+    pub line: Option<usize>,
+    pub message: String,
+}
+
+/// Validates `source` with hurlfmt only: nothing is formatted, written or sent. None when the source is valid.
+pub async fn check(source: &str) -> Result<Option<Diagnostic>, String> {
+    if source.len() > 2 * 1024 * 1024 {
+        return Ok(None);
+    }
+    let (_sender, mut cancel) = watch::channel(false);
+    let output = process::execute(
+        "hurlfmt",
+        &[OsStr::new("--no-color"), OsStr::new("--out"), OsStr::new("json")],
+        &std::env::temp_dir(),
+        source,
+        &mut cancel,
+    )
+    .await?;
+    if output.status.success() {
+        return Ok(None);
+    }
+    let line = report::classify(true, output.status.code(), &output.stderr).and_then(|failure| failure.line);
+    Ok(Some(Diagnostic { line, message: output.stderr.trim().to_string() }))
+}
+
+/// The visual editor's validation (S4.5), separate from runs so it never needs a run slot.
+#[tauri::command]
+pub async fn check_hurl(source: String) -> Result<Option<Diagnostic>, String> {
+    check(&source).await
+}
+
 /// Execute a snapshot after the command has authorized its source directory, with an environment `(root, id)` if
 /// one is chosen. Returns the result, with secret values masked, and the report folder holding its response bodies.
 pub async fn run_snapshot(
     directory: &Path,
     source: &str,
     environment: Option<(&Path, &str)>,
+    to_entry: Option<usize>,
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<(RunResult, tempfile::TempDir), String> {
     let temporary = tempfile::Builder::new()
@@ -212,6 +248,11 @@ pub async fn run_snapshot(
     if let Some(path) = prepared.as_ref().and_then(|prepared| prepared.secrets.as_ref()) {
         arguments.extend([OsStr::new("--secrets-file"), path.as_os_str()]);
     }
+    // "Run to here": entries 1..=N, so a flow can be checked up to one request.
+    let to_entry = to_entry.map(|entry| entry.to_string());
+    if let Some(entry) = &to_entry {
+        arguments.extend([OsStr::new("--to-entry"), OsStr::new(entry.as_str())]);
+    }
     let output = process::execute(
         "hurl",
         &[
@@ -262,7 +303,7 @@ pub mod tests {
     pub async fn malformed_source_returns_diagnostics_without_a_request() {
         let directory = tempfile::tempdir().unwrap();
         let (_sender, mut cancel) = watch::channel(false);
-        let (result, _folder) = run_snapshot(directory.path(), "GET\nHTTP not-a-status\n", None, &mut cancel)
+        let (result, _folder) = run_snapshot(directory.path(), "GET\nHTTP not-a-status\n", None, None, &mut cancel)
             .await
             .unwrap();
         assert!(!result.success);
@@ -278,6 +319,7 @@ pub mod tests {
         let error = run_snapshot(
             directory.path(),
             "GET http://127.0.0.1:1\n[Options]\noutput: overwritten.txt\n",
+            None,
             None,
             &mut cancel,
         )
@@ -317,7 +359,7 @@ pub mod tests {
         std::fs::write(&path, "# original on disk\n").unwrap();
         let source = format!("GET http://{address}/\nHTTP 200\n");
         let (sender, mut cancel) = watch::channel(false);
-        let execution = run_snapshot(directory.path(), &source, None, &mut cancel);
+        let execution = run_snapshot(directory.path(), &source, None, None, &mut cancel);
         let cancellation = async {
             received.await.unwrap();
             sender.send(true).unwrap();
@@ -325,7 +367,7 @@ pub mod tests {
         let (result, ()) = tokio::join!(execution, cancellation);
         assert!(result.err().unwrap().contains("cancelled"));
         let (_sender, mut cancel) = watch::channel(false);
-        let (result, folder) = run_snapshot(directory.path(), &source, None, &mut cancel)
+        let (result, folder) = run_snapshot(directory.path(), &source, None, None, &mut cancel)
             .await
             .unwrap();
         assert!(result.success);
@@ -365,10 +407,10 @@ pub mod tests {
         std::fs::write(root.path().join(".env.production"), "path=prod\n").unwrap();
         std::fs::write(root.path().join(".env.secrets"), "token=general-value\n").unwrap();
         std::fs::write(root.path().join(".env.secrets.production"), "token=s3cr3t-value\n").unwrap();
-        let source = "GET http://{{host}}/{{path}}?t={{token}}\nAuthorization: Bearer {{token}}\nHTTP 200\n[Asserts]\nheader \"X-Echo\" == \"nope\"\n";
+        let source = "GET http://{{host}}/{{path}}?t={{token}}\nAuthorization: Bearer {{token}}\nHTTP 200\n[Captures]\necho: header \"X-Echo\"\n[Asserts]\nheader \"X-Echo\" == \"nope\"\n";
         let (_sender, mut cancel) = watch::channel(false);
         let base = root.path().canonicalize().unwrap();
-        let (result, folder) = run_snapshot(&base, source, Some((&base, "production")), &mut cancel).await.unwrap();
+        let (result, folder) = run_snapshot(&base, source, Some((&base, "production")), None, &mut cancel).await.unwrap();
         let request = server.join().unwrap();
         // The environment's own values, with its secret overriding the shared one, reached the wire.
         assert!(request.starts_with("GET /prod?t=s3cr3t-value "), "{request}");
@@ -376,11 +418,21 @@ pub mod tests {
         // Nothing shown to the user carries the secret, and the merged secrets file is gone.
         assert!(!result.success);
         let call = &result.entries[0].calls[0];
-        let shown = format!("{} {} {:?} {:?}", result.diagnostics, call.request.url,
+        assert_eq!(result.entries[0].captures[0].name, "echo");
+        let shown = format!("{} {} {:?} {:?} {}", result.diagnostics, call.request.url,
             call.response.headers.iter().map(|header| &header.value).collect::<Vec<_>>(),
-            result.entries[0].asserts.iter().map(|assertion| &assertion.message).collect::<Vec<_>>());
+            result.entries[0].asserts.iter().map(|assertion| &assertion.message).collect::<Vec<_>>(),
+            result.entries[0].captures[0].value);
         assert!(!shown.contains("s3cr3t-value") && shown.contains("***"), "{shown}");
         assert!(!folder.path().join("secrets.env").exists());
         assert!(folder.path().join("variables.env").exists());
+    }
+
+    #[tokio::test]
+    pub async fn checks_syntax_without_running_or_formatting() {
+        assert!(check("GET http://localhost\nAccept: x\n").await.unwrap().is_none());
+        let diagnostic = check("GET http://localhost\nHTTP 200\n[Asserts]\nstatus ==\n").await.unwrap().unwrap();
+        assert_eq!(diagnostic.line, Some(4), "{diagnostic:?}");
+        assert!(!diagnostic.message.is_empty());
     }
 }

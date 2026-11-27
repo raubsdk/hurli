@@ -38,6 +38,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             execution::run_hurl,
             execution::cancel_run,
+            execution::check_hurl,
             execution::read_body,
             execution::save_body,
             execution::release_run,
@@ -45,6 +46,7 @@ pub fn run() {
             documents::read_document,
             documents::create_document,
             environments::list_environments,
+            environments::environment_variable_names,
             documents::create_folder,
             documents::move_document,
             documents::scan_collection,

@@ -168,6 +168,27 @@ pub async fn list_environments(app: tauri::AppHandle, root: String) -> Result<Ve
     tauri::async_runtime::spawn_blocking(move || with_git_status(&root)).await.map_err(|e| e.to_string())
 }
 
+/// The variable names an environment defines (variables and secrets files), for `{{` completion. Names only: no
+/// value leaves Rust. A file that can't be read gives no names rather than an error, so completion never fails.
+#[tauri::command]
+pub async fn environment_variable_names(app: tauri::AppHandle, root: String, environment: String) -> Result<Vec<String>, String> {
+    let root = regular_path(Path::new(&root))?;
+    if !root.is_dir() || !app.fs_scope().is_allowed(&root) {
+        return Err("Open this collection folder again to read its environments.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || variable_names(&root, &environment)).await.map_err(|e| e.to_string())
+}
+
+fn variable_names(root: &Path, id: &str) -> Vec<String> {
+    let Some(environment) = discover(root).into_iter().find(|environment| environment.id == id) else { return vec![] };
+    let mut names: Vec<String> = [&environment.variables, &environment.secrets].into_iter()
+        .flat_map(|files| merge(files, root).unwrap_or_default().into_keys())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 fn with_git_status(root: &Path) -> Vec<Environment> {
     let mut environments = discover(root);
     let secrets: Vec<&PathBuf> = environments.iter().flat_map(|environment| &environment.secrets).collect();
@@ -282,6 +303,9 @@ pub fn mask_result(result: &mut RunResult, secrets: &[String]) {
                 header.value = mask(&header.value, secrets);
             }
         }
+        for capture in &mut entry.captures {
+            capture.value = mask(&capture.value, secrets);
+        }
         for assertion in &mut entry.asserts {
             if let Some(message) = &assertion.message {
                 assertion.message = Some(mask(message, secrets));
@@ -372,6 +396,10 @@ pub mod tests {
         let qa = tempfile::tempdir().unwrap();
         let prepared = prepare(&base, "environments/qa", qa.path()).unwrap();
         assert_eq!(fs::read_to_string(prepared.variables.unwrap()).unwrap(), "host=folder.example\nlevel=qa\n");
+
+        // Completion gets names only, variables and secrets together.
+        assert_eq!(variable_names(&base, "production"), ["api_key", "host", "level", "token"]);
+        assert!(variable_names(&base, "../outside").is_empty());
 
         let other = tempfile::tempdir().unwrap();
         assert!(prepare(&base, "../outside", other.path()).unwrap_err().contains("no longer in this collection"));

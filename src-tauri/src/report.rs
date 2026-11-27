@@ -63,6 +63,24 @@ pub struct Entry {
     pub time: u64,
     pub calls: Vec<Call>,
     pub asserts: Vec<Assertion>,
+    /// Values the entry captured, for the requests after it. Hurl writes `redact` captures as `***`.
+    #[serde(default)]
+    pub captures: Vec<Capture>,
+}
+
+/// One captured value, as text: a string as itself, anything else (number, list, object) as JSON.
+#[derive(Deserialize, Serialize)]
+pub struct Capture {
+    pub name: String,
+    #[serde(deserialize_with = "as_text")]
+    pub value: String,
+}
+
+fn as_text<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::String(text) => text,
+        other => other.to_string(),
+    })
 }
 
 /// One HTTP exchange.
@@ -225,6 +243,7 @@ pub mod tests {
                     "index": 1, "line": 1, "time": 12,
                     "calls": [call(200, serde_json::json!([{ "name": "X-Example", "value": "one" }, { "name": "X-Example", "value": "two" }]), Some("store/a.json"))],
                     "asserts": [{ "success": false, "message": "expected 201", "line": 2 }],
+                    "captures": [{ "name": "token", "value": "abc" }, { "name": "count", "value": 3 }],
                 },
                 { "index": 2, "line": 4, "time": 3, "calls": [call(204, serde_json::json!([]), None)], "asserts": [] },
             ]),
@@ -237,6 +256,8 @@ pub mod tests {
         assert_eq!(fs::read(body_path(directory.path(), response.body.as_deref().unwrap()).unwrap()).unwrap(), "{\"message\":\"café 🚀\"}\n".as_bytes());
         assert_eq!(response.headers.iter().map(|h| h.value.as_str()).collect::<Vec<_>>(), ["one", "two"]);
         assert_eq!(entries[0].asserts[0].message.as_deref(), Some("expected 201"));
+        assert_eq!(entries[0].captures.iter().map(|c| (c.name.as_str(), c.value.as_str())).collect::<Vec<_>>(), [("token", "abc"), ("count", "3")]);
+        assert!(entries[1].captures.is_empty());
         let timings = entries[0].calls[0].timings.as_ref().unwrap();
         assert_eq!((timings.name_lookup, timings.start_transfer, timings.total), (75, 1140, 1147));
         assert_eq!(entries[1].calls[0].response.status, 204);

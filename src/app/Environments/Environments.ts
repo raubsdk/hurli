@@ -97,6 +97,17 @@ export class Environments {
     if (!root) return;
     remember(root, id);
     this.state.update((state) => ({ ...state, selected: id, dropped: null }));
+    void this.loadVariables();
+  }
+
+  protected namesRequest = 0;
+
+  /** The chosen environment's variable names (never values) into Collections, for `{{` completion. */
+  protected async loadVariables(): Promise<void> {
+    const request = ++this.namesRequest;
+    const current = this.current();
+    const names = current ? await invoke<string[]>("environment_variable_names", current).catch(() => []) : [];
+    if (request === this.namesRequest) this.collections.variables.set(names);
   }
 
   /** Whether saving `path` needs a warning first: a secrets file git tracks, or git can't vouch for. */
@@ -126,6 +137,7 @@ export class Environments {
     const request = ++this.request;
     if (!root) {
       this.state.set({ root: null, list: [], selected: null, error: null, dropped: null });
+      void this.loadVariables();
       return;
     }
     try {
@@ -136,6 +148,7 @@ export class Environments {
       const selected = wanted && list.some((environment) => environment.id === wanted) ? wanted : null;
       if (wanted && !selected) remember(root, null);
       this.state.set({ root, list, selected, error: null, dropped: wanted && !selected ? wanted : null });
+      void this.loadVariables();
     } catch (error) {
       if (request === this.request) this.state.update((state) => ({ ...state, root, error: error instanceof Error ? error.message : String(error) }));
     }
