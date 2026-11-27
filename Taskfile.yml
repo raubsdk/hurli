@@ -27,6 +27,10 @@ tasks:
       - bun test
       - cd src-tauri && cargo test
 
+  sidecars:
+    desc: Download the pinned Hurl engines and grammar. Defaults to this machine; pass targets after --, e.g. -- universal-apple-darwin
+    cmd: bash scripts/sidecars.sh {{.CLI_ARGS}}
+
   dev:desktop:
     desc: Run the application in developer mode.
     cmd: bun tauri dev
@@ -36,5 +40,8 @@ tasks:
     cmd: echo 'Not Implemented' # bun tauri build
 
   build:release:
-    desc: Build a release of the application.
-    cmd: bun tauri build
+    desc: Build a release of the application. Pass tauri build args after --, e.g. -- --target universal-apple-darwin
+    cmds:
+      - bun tauri build {{.CLI_ARGS}}
+      - cmd: bash scripts/notarize-dmg.sh
+        platforms: [darwin]

@@ -1,6 +1,6 @@
 # Sprint 0 integration notes
 
-Implementation date: 20 November 2026. Updated 23 November 2026. **Core contracts and native desktop acceptance are complete.** The code is the source of truth; these notes describe it. Package provenance and release packaging remain deferred.
+Implementation date: 20 November 2026. Updated 25 November 2026. **Core contracts and native desktop acceptance are complete.** The code is the source of truth; these notes describe it. Package provenance and release packaging are configured; packaged launches remain unverified.
 
 ## Implemented flow
 
@@ -17,20 +17,29 @@ Restart the Tauri development process after these changes: native plugins, capab
 ## Pinned engines and acquisition
 
 - Hurl and hurlfmt: **8.1.0**, Apache-2.0. [Official release](https://github.com/Orange-OpenSource/hurl/releases/tag/8.1.0).
-- tree-sitter-hurl: **v1.8.0**, MIT. [Grammar source](https://github.com/pfeiferj/tree-sitter-hurl/tree/v1.8.0). Its `queries/highlights.scm` is vendored unchanged at `src/app/Editor/vendor/highlights.scm` and drives editor highlighting.
+- tree-sitter-hurl: **v1.8.0**, Apache-2.0. [Grammar source](https://github.com/pfeiferj/tree-sitter-hurl/tree/v1.8.0). Its `queries/highlights.scm` is vendored unchanged at `src/app/Editor/vendor/highlights.scm` and drives editor highlighting.
 - web-tree-sitter: installed **0.27.2**, MIT; runtime WASM is imported from the package and bundled locally by Vite.
-- There is no checked-in installer. Engine executables are placed in `src-tauri/binaries/` using Tauri's target-triple names, and the grammar WASM in `src/app/Editor/vendor/`, from the official GitHub releases above. These generated assets are ignored by Git, so a fresh checkout must stage them before dev/build. Verifying their SHA-256 digests is currently a manual step. Licenses are stored in `src-tauri/licenses/` and included as Tauri resources.
+- `task sidecars` (`scripts/sidecars.sh`) stages the engines in `src-tauri/binaries/` under Tauri's target-triple names, and the grammar WASM in `src/app/Editor/vendor/`, from the official GitHub releases above. It defaults to the Rust host target and accepts targets after `--`. Each download is checked against the upstream SHA-256 digest pinned in the script; a mismatch or unknown target fails the run. `universal-apple-darwin` stages both macOS architectures and joins them with `lipo`. These generated assets are ignored by Git, so a fresh checkout must run `task sidecars` before dev/build.
+- The Windows archive ships `hurl.exe` and `hurlfmt.exe` with libcurl, libxml2, libiconv, nghttp2, and zlib DLLs. They are staged in `src-tauri/binaries/windows/`, and `src-tauri/tauri.windows.conf.json` installs them beside the executables. Linux binaries link the system `libcurl.so.4` and `libxml2.so.2`, declared as `.deb`/`.rpm` dependencies in `tauri.conf.json`. macOS binaries link only system libraries.
+- Licenses are stored in `src-tauri/licenses/` and included as Tauri resources, including the Windows DLL licenses. `windows-libraries-NOTICE` lists their versions and source archives, as the LGPL requires for libiconv.
 - Runtime execution uses bundled executables adjacent to Hurli, with a target-specific development fallback. It never searches PATH or uses the Homebrew Hurl installation.
 
-| Target | Upstream artifact pinned | Local installation | Packaged execution |
-| --- | --- | --- | --- |
-| aarch64-apple-darwin | Yes | Installed | Pending |
-| x86_64-apple-darwin | Yes | Not staged | Pending |
-| aarch64-unknown-linux-gnu | Yes | Not staged | Pending |
-| x86_64-unknown-linux-gnu | Yes | Not staged | Pending |
-| x86_64-pc-windows-msvc | Yes | Not staged | Pending |
+| Target | Digest pinned | Staging checked | Release CI | Packaged execution |
+| --- | --- | --- | --- | --- |
+| universal-apple-darwin | Via both macOS archives | Yes | Yes | Pending |
+| aarch64-apple-darwin | Yes | Yes | Part of universal | Pending |
+| x86_64-apple-darwin | Yes | Yes | Part of universal | Pending |
+| x86_64-unknown-linux-gnu | Yes | Yes | Yes | Pending |
+| aarch64-unknown-linux-gnu | Yes | No | No | Pending |
+| x86_64-pc-windows-msvc | Yes | Yes | Yes | Pending |
 
-The table is a candidate matrix, not a verified support claim. Universal macOS, Windows ARM, and musl Linux are not configured. External native library requirements, OS minimums, macOS signing/notarization, Windows signing, and bundled launches on every target remain open. Local Workbench/Tooltip snapshots must also be made reproducible before release; the current `file:` dependencies still require the Mulligan checkout at install/build time.
+The table is a candidate matrix, not a verified support claim. Windows ARM and musl Linux are not configured. OS minimums, Windows signing, and bundled launches on every target remain open.
+
+### Release builds
+
+- Local macOS release: `task build:release` loads `.env` (signing identity and App Store Connect API key), then signs, notarizes, and staples the app; `scripts/notarize-dmg.sh` then notarizes and staples the DMG, which Tauri leaves unnotarized (CI does the same and re-uploads it). Notarization is for Developer ID distribution, not the App Store. Check submissions with `xcrun notarytool history|info|log`.
+- CI: `.github/workflows/release.yml` runs on `v*` tags or manually, builds universal macOS, Ubuntu 22.04 x64, and Windows x64 with `tauri-action`, and uploads to a draft GitHub release. Secrets: `APPLE_CERTIFICATE` (base64 Developer ID `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`, `APPLE_API_KEY`, and `APPLE_API_PRIVATE_KEY` (the `.p8` contents). The workflow has not run yet.
+- Workbench and Tooltip install from their public GitHub repositories, pinned by commit in `package.json` (`artisansdk/workbench`, `RaubJo/tooltip`). An `overrides` entry pins Workbench's Tooltip dependency to the same commit. To upgrade, push upstream, change the hashes, and run `bun install`. The Mulligan checkout is no longer needed.
 
 ## Source and parser positions
 
@@ -74,5 +83,4 @@ This is an early slice of Sprint 1. Tabs and dirty-buffer conflict merging remai
 Desktop acceptance is complete. Open before the checkpoint is recorded:
 
 - Revised delivery estimate, accounting for work pulled forward from Sprints 1–3 (see the plan's Implementation progress).
-- Local Workbench/Tooltip snapshot strategy (deferred to release work at the user's direction).
-- Packaged sidecar launch and signing/notarization requirements (deferred at the user's direction). Do not count untested platforms as supported.
+- Packaged sidecar launch on each target, including the Windows DLL placement and the first notarized macOS build. Do not count untested platforms as supported.

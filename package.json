@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@artisansdk/architect": "0.7.4",
-    "@artisansdk/workbench": "file:../mulligan/packages/workbench",
+    "@artisansdk/workbench": "github:artisansdk/workbench#b5094a10273d98e18fe0e6cd416188aa3ec3d790",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.1",
     "@codemirror/lang-html": "^6.4.12",
@@ -27,7 +27,7 @@
     "@dnd-kit/react": "^0.5.3",
     "@lezer/common": "^1.5.6",
     "@lezer/highlight": "^1.2.5",
-    "@raubjo/tooltip": "file:../mulligan/packages/tooltip",
+    "@raubjo/tooltip": "github:RaubJo/tooltip#9f1a79041b8406799cb8fd0d560096f5e792921d",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",
     "@tauri-apps/plugin-fs": "^2",
@@ -55,6 +55,6 @@
     "vite": "^8.0.16"
   },
   "overrides": {
-    "@raubjo/tooltip": "file:../mulligan/packages/tooltip"
+    "@raubjo/tooltip": "github:RaubJo/tooltip#9f1a79041b8406799cb8fd0d560096f5e792921d"
   }
 }
