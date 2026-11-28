@@ -35,6 +35,20 @@ tasks:
     desc: Run the application in developer mode.
     cmd: bun tauri dev
 
+  site:dev:
+    desc: Run the hurli.dev website (docs/) locally.
+    dir: docs
+    cmds:
+      - bun install
+      - bun run dev
+
+  site:build:
+    desc: Build the static website into docs/out.
+    dir: docs
+    cmds:
+      - bun install --frozen-lockfile
+      - bun run build
+
   build:preview:
     desc: Build a preview build of the application.
     cmd: echo 'Not Implemented' # bun tauri build

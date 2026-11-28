@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source not "../docs";
 @import "@artisansdk/workbench/react/style.css";
 @import "@raubjo/tooltip/style.css";
 

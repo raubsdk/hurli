@@ -29,3 +29,7 @@ dist-ssr
 .env*
 !.env.example
 private_keys
+
+# Website (docs/)
+docs/site/.next
+docs/site/out
