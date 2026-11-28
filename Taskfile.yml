@@ -45,3 +45,61 @@ tasks:
       - bun tauri build {{.CLI_ARGS}}
       - cmd: bash scripts/notarize-dmg.sh
         platforms: [darwin]
+
+  build:mac:
+    desc: Build, sign and notarize the universal macOS DMG.
+    platforms: [darwin]
+    cmds:
+      - bash scripts/sidecars.sh universal-apple-darwin
+      - bun tauri build --target universal-apple-darwin
+      - bash scripts/notarize-dmg.sh
+
+  build:windows:
+    desc: Cross-compile the Windows NSIS installer with cargo-xwin (needs llvm and makensis).
+    cmds:
+      - bash scripts/sidecars.sh x86_64-pc-windows-msvc
+      # ponytail: unsigned (as before); add Windows code signing when SmartScreen warnings matter.
+      - PATH="/opt/homebrew/opt/llvm/bin:$PATH" bun tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
+
+  build:linux:
+    desc: Build the x86_64 and arm64 Linux deb, rpm and AppImage in Docker.
+    cmds:
+      - task: linux
+        vars: { ARCH: amd64, TRIPLE: x86_64-unknown-linux-gnu }
+      - task: linux
+        vars: { ARCH: arm64, TRIPLE: aarch64-unknown-linux-gnu }
+
+  linux:
+    internal: true
+    cmds:
+      - bash scripts/sidecars.sh {{.TRIPLE}}
+      - docker build -q --platform linux/{{.ARCH}} -t hurli-linux-{{.ARCH}} -f scripts/linux.Dockerfile scripts
+      # Named volumes keep each arch's node_modules and target apart from each other and from macOS.
+      - >-
+        docker run --rm --platform linux/{{.ARCH}} -v "$PWD:/src"
+        -v hurli-linux-{{.ARCH}}-node_modules:/src/node_modules
+        -v hurli-linux-{{.ARCH}}-target:/src/src-tauri/target
+        -v hurli-linux-cargo:/root/.cargo/registry
+        -v "$PWD/src-tauri/target/linux-bundle/{{.ARCH}}:/out"
+        hurli-linux-{{.ARCH}} bash -c 'bun install --frozen-lockfile && bun tauri build --bundles deb,rpm,appimage
+        && rm -rf /out/* && cp src-tauri/target/release/bundle/{deb/*.deb,rpm/*.rpm,appimage/*.AppImage} /out/'
+
+  build:all:
+    desc: Build every platform locally.
+    cmds:
+      - task: build:mac
+      - task: build:windows
+      - task: build:linux
+
+  release:
+    desc: Upload the locally built artifacts to a draft GitHub release for the current version.
+    vars:
+      TAG:
+        sh: echo "v$(jq -r .version src-tauri/tauri.conf.json)"
+    cmds:
+      - gh release view {{.TAG}} >/dev/null 2>&1 || gh release create {{.TAG}} --draft --title "Hurli {{.TAG}}" --target "$(git rev-parse HEAD)" --generate-notes
+      - >-
+        gh release upload {{.TAG}} --clobber
+        src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+        src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+        src-tauri/target/linux-bundle/*/*
