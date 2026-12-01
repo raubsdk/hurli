@@ -49,9 +49,11 @@ export function Picker<T extends PickerItem>({ label, placeholder, items, onChoo
         onChange={(event) => { setQuery(event.target.value); setSelected(0); }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          // Ctrl+N / Ctrl+P move like ↓ / ↑, as in Emacs and most pickers (Cmd and Alt combinations are left alone).
+          const control = event.ctrlKey && !event.metaKey && !event.altKey ? event.key.toLowerCase() : "";
+          if (event.key === "ArrowDown" || event.key === "ArrowUp" || control === "n" || control === "p") {
             event.preventDefault();
-            const delta = event.key === "ArrowDown" ? 1 : -1;
+            const delta = event.key === "ArrowDown" || control === "n" ? 1 : -1;
             setSelected((value) => Math.max(0, Math.min(shown.length - 1, value + delta)));
           } else if (event.key === "Enter" && shown[selected]) {
             event.preventDefault();
