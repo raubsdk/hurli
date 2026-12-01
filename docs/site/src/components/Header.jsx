@@ -12,6 +12,7 @@ export default function Header() {
         <nav className="flex items-center gap-4 text-sm font-[550] min-[641px]:gap-8 [&_a]:inline-flex [&_a]:min-h-11 [&_a]:items-center max-sm:[&_a:first-child]:hidden"
             aria-label="Main navigation">
             <a href="/#workflow">Why Hurli</a>
+            <a href="/docs/">Docs</a>
             <a className="min-w-11 justify-center" href="https://github.com/raubsdk/hurli" aria-label="Hurli on GitHub"><GitHubIcon /></a>
             <a className="rounded-md border border-[#63606c] px-3 hover:border-accent min-[641px]:px-4.75"
                 href="/downloads/">Downloads</a>

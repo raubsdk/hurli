@@ -108,9 +108,12 @@ code, kbd { font-family: var(--font-mono); }
   border-radius: 12px;
   box-shadow: var(--shadow-xl);
 }
+.hurli-dialog[data-modal="licenses"] { width: min(60rem, calc(100vw - 32px)); }
+.licenses-panes { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+/* contain: size lets the text take the list column's height instead of growing the dialog to its own. */
+.licenses-text { contain: size; overflow: auto; margin: 0; padding: 12px 16px; border-left: 1px solid var(--border); font-size: 11px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .licenses-panes { grid-template-columns: 1fr; } .licenses-text { border-left: 0; border-top: 1px solid var(--border); height: 12rem; contain: strict; } }
 .hurli-dialog::backdrop { background: rgb(0 0 0 / 40%); }
-.icon-button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 6px; }
-.icon-button:hover { background: var(--selected); }
 .command-search { width: 100%; padding: 16px; border-bottom: 1px solid var(--border); font-size: 14px; }
 .command-search:focus-visible { outline-offset: -3px; }
 .picker-results { height: min(18rem, calc(100dvh - 200px)); overflow-y: auto; }

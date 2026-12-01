@@ -8,7 +8,7 @@ tasks:
   help:
     desc: List all available tasks
     aliases: [ default ]
-    cmd: task --list-all --color
+    cmd: task --list-all --color --sort alphanumeric
 
   init:
     desc: Initialize the repo for development.
@@ -27,6 +27,15 @@ tasks:
       - bun test
       - cd src-tauri && cargo test
 
+  test:corpus:
+    desc: Edit every request in Hurl's own test files and check nothing else in them changes (downloads the files once).
+    cmds:
+      - cmd: >-
+          test -d .cache/hurl/integration/hurl ||
+          (git clone --quiet --depth 1 --filter=blob:none --sparse -b 8.1.0 https://github.com/Orange-OpenSource/hurl.git .cache/hurl
+          && git -C .cache/hurl sparse-checkout set integration/hurl/tests_ok integration/hurl/tests_failed)
+      - bun test ./tests/preservation.corpus.ts
+
   bench:
     desc: Generate the performance samples and time them against the S6.4 budgets (examples/samples).
     cmds:
@@ -43,15 +52,15 @@ tasks:
     cmd: bun tauri dev
 
   site:dev:
-    desc: Run the hurli.dev website (docs/) locally.
-    dir: docs
+    desc: Run the hurli.dev website (docs/site) locally.
+    dir: docs/site
     cmds:
       - bun install
       - bun run dev
 
   site:build:
-    desc: Build the static website into docs/out.
-    dir: docs
+    desc: Build the static website into docs/site/out.
+    dir: docs/site
     cmds:
       - bun install --frozen-lockfile
       - bun run build
@@ -60,9 +69,14 @@ tasks:
     desc: Build a preview build of the application.
     cmd: echo 'Not Implemented' # bun tauri build
 
+  notices:
+    desc: Regenerate src-tauri/licenses/THIRD-PARTY-NOTICES.txt from the Rust crates and JavaScript packages.
+    cmd: bun scripts/notices.ts
+
   build:release:
     desc: Build a release of the application. Pass tauri build args after --, e.g. -- --target universal-apple-darwin
     cmds:
+      - task: notices
       - bun tauri build {{.CLI_ARGS}}
       - cmd: bash scripts/notarize-dmg.sh
         platforms: [darwin]
@@ -71,6 +85,7 @@ tasks:
     desc: Build, sign and notarize the universal macOS DMG.
     platforms: [darwin]
     cmds:
+      - task: notices
       - bash scripts/sidecars.sh universal-apple-darwin
       - bun tauri build --target universal-apple-darwin
       - bash scripts/notarize-dmg.sh
@@ -78,6 +93,7 @@ tasks:
   build:windows:
     desc: Cross-compile the Windows NSIS installer with cargo-xwin (needs llvm and makensis).
     cmds:
+      - task: notices
       - bash scripts/sidecars.sh x86_64-pc-windows-msvc
       # ponytail: unsigned (as before); add Windows code signing when SmartScreen warnings matter.
       - PATH="/opt/homebrew/opt/llvm/bin:$PATH" bun tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
@@ -85,6 +101,7 @@ tasks:
   build:linux:
     desc: Build the x86_64 and arm64 Linux deb, rpm and AppImage in Docker.
     cmds:
+      - task: notices
       - task: linux
         vars: { ARCH: amd64, TRIPLE: x86_64-unknown-linux-gnu }
       - task: linux
@@ -117,10 +134,12 @@ tasks:
     vars:
       TAG:
         sh: echo "v$(jq -r .version src-tauri/tauri.conf.json)"
+      # The repository the website's Downloads page reads releases from (NEXT_PUBLIC_RELEASE_REPOSITORY).
+      REPO: raubsdk/hurli
     cmds:
-      - gh release view {{.TAG}} >/dev/null 2>&1 || gh release create {{.TAG}} --draft --title "Hurli {{.TAG}}" --target "$(git rev-parse HEAD)" --generate-notes
+      - gh release view {{.TAG}} --repo {{.REPO}} >/dev/null 2>&1 || gh release create {{.TAG}} --repo {{.REPO}} --draft --title "Hurli {{.TAG}}" --target "$(git rev-parse HEAD)" --generate-notes
       - >-
-        gh release upload {{.TAG}} --clobber
+        gh release upload {{.TAG}} --repo {{.REPO}} --clobber
         src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
         src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
         src-tauri/target/linux-bundle/*/*

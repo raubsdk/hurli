@@ -1,4 +1,5 @@
 import Header from "../../components/Header";
+import { og } from "../../lib/docs";
 import { githubRepositoryUrl } from "../../lib/releases";
 import Releases from "./Releases";
 
@@ -10,7 +11,7 @@ export const metadata = {
     title: "Download Hurli",
     description: "Available installers for macOS, Windows, and Linux.",
     url: "/downloads/",
-    images: ["/assets/hurli.png"],
+    images: [og],
   },
 };
 

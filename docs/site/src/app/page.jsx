@@ -1,8 +1,22 @@
 import Header, { GitHubIcon } from "../components/Header";
 
+const structuredData = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "Hurli",
+  applicationCategory: "DeveloperApplication",
+  operatingSystem: "macOS, Windows, Linux",
+  description: "A local-first desktop HTTP client powered by Hurl. Edit requests visually or as text, inspect responses, and keep your work in ordinary .hurl files.",
+  url: "https://hurli.dev/",
+  downloadUrl: "https://hurli.dev/downloads/",
+  image: "https://hurli.dev/assets/hurli.png",
+  offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+};
+
 export default function Home() {
 return (
 <>
+    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
     <Header />
     <main id="main">
         <section
@@ -82,7 +96,7 @@ return (
             className="mx-auto w-[calc(100%-40px)] min-[641px]:w-[calc(100%-56px)] min-[901px]:w-[min(1160px,calc(100%-96px))] py-18 text-center min-[641px]:pt-28 min-[641px]:pb-26 [&>img]:mx-auto [&>img]:mb-6.5 [&>h2]:text-[clamp(52px,6vw,76px)] [&>h2]:leading-[1.02] [&>h2]:tracking-[-.045em] [&>h2_span]:text-accent [&>p]:mt-6 [&>p]:text-muted [&>a]:mt-7"
             id="download" aria-labelledby="download-heading">
             <img src="/assets/hurli.png" width="80" height="80" alt="" loading="lazy" />
-            <h2 id="download-heading">Make yourself<br /><span>at home.</span></h2>
+            <h2 id="download-heading">Make yourself<br /><span>at 127.0.0.1</span></h2>
             <p>Get Hurli for desktop.<br />Choose an installer for your platform on our downloads page.</p>
             <a className="inline-flex min-h-13 items-center justify-center rounded-[7px] px-6.5 py-3.5 text-base font-bold transition-colors duration-120 motion-reduce:transition-none bg-white text-background hover:bg-neutral-200 hover:text-background"
                 href="/downloads/">Downloads</a>

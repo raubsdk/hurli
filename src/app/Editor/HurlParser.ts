@@ -9,7 +9,7 @@ const LIMIT = 128 * 1024;
 
 /** Row and column (UTF-16 units, as tree-sitter counts them for JavaScript strings) of offset `at`. */
 function point(text: string, at: number) {
-  const lineStart = text.lastIndexOf("\n", at - 1) + 1;
+  const lineStart = at === 0 ? 0 : text.lastIndexOf("\n", at - 1) + 1;
   let row = 0;
   for (let i = text.indexOf("\n"); i >= 0 && i < lineStart; i = text.indexOf("\n", i + 1)) row++;
   return { row, column: at - lineStart };

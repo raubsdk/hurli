@@ -6,6 +6,8 @@ Open a folder of `.hurl` files and treat it as a collection: edit requests visua
 
 > **Notice:** Hurli is an independent project. It is not affiliated with, associated with, or endorsed by [Hurl](https://hurl.dev) or Orange. Hurl is bundled unmodified under its [Apache 2.0 license](src-tauri/licenses/hurl-LICENSE).
 
+**Documentation:** [hurli.dev/docs](https://hurli.dev/docs/): getting started, editing, running, environments and secrets, shortcuts, the Hurl CLI and CI, and troubleshooting.
+
 ## Why Hurli
 
 - **Your files are the source of truth.** Visual edits are surgical text changes to the `.hurl` file. Anything the visual editor doesn't understand is left untouched and stays editable in raw mode.
@@ -59,7 +61,7 @@ task test        # run the Bun and Rust test suites
 | `src-tauri/` | Rust backend: filesystem access, environments, running Hurl |
 | `scripts/` | Sidecar download, notarization, Linux build image |
 | `tests/` | Frontend tests (`bun test`) |
-| `docs/` | The hurli.dev website (`task site:dev`), plus the specification and sprint notes |
+| `docs/` | The hurli.dev website (`task site:dev`; the user guide is Markdown in `docs/site/content/docs`), plus the specification and sprint notes |
 
 ## Releasing
 
@@ -83,4 +85,4 @@ Extra tools:
 
 ## License
 
-Bundled third-party licenses are in [`src-tauri/licenses/`](src-tauri/licenses/).
+Hurli is released under the [MIT License](LICENSE). Bundled third-party licenses, including the notices for the libraries compiled into the app, are in [`src-tauri/licenses/`](src-tauri/licenses/).

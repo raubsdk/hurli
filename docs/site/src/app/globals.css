@@ -27,3 +27,25 @@
   h3 { @apply text-[22px] leading-[1.35] font-[550] tracking-[-.025em]; }
 }
 
+
+/* The user guide's Markdown (content/docs), rendered as one article. */
+@layer components {
+  .docs-prose { @apply max-w-3xl text-base leading-relaxed; }
+  .docs-prose h1 { @apply mb-8 text-5xl font-semibold tracking-tight; }
+  .docs-prose h2 { @apply mt-14 mb-4 text-[28px] leading-snug font-[650] tracking-[-.02em]; }
+  .docs-prose h3 { @apply mt-10 mb-3 text-xl font-semibold; }
+  .docs-prose p, .docs-prose ul, .docs-prose ol, .docs-prose table, .docs-prose pre, .docs-prose blockquote { @apply mt-4; }
+  .docs-prose ul { @apply list-disc pl-6; }
+  .docs-prose ol { @apply list-decimal pl-6; }
+  .docs-prose li { @apply mt-1.5; }
+  .docs-prose a { @apply underline underline-offset-4; }
+  .docs-prose strong { @apply font-semibold; }
+  .docs-prose code { @apply rounded bg-surface px-1.5 py-0.5 font-mono text-[.9em]; }
+  .docs-prose pre { @apply overflow-x-auto rounded-lg border border-line bg-surface p-4 text-sm leading-normal; }
+  .docs-prose pre code { @apply bg-transparent p-0; }
+  .docs-prose kbd { @apply rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[.85em]; }
+  .docs-prose blockquote { @apply border-l-2 border-accent pl-4 text-muted; }
+  .docs-prose table { @apply block w-full overflow-x-auto border-collapse text-sm; }
+  .docs-prose th { @apply border-b border-line px-3 py-2 text-left font-semibold; }
+  .docs-prose td { @apply border-b border-line px-3 py-2 align-top; }
+}

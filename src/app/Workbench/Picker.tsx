@@ -13,11 +13,13 @@ export interface PickerItem {
  * A search field over a list, for the command palette and Open File by Name: ↑/↓ choose, Enter picks, Esc closes
  * (the modal's own). `items` filters for the typed query; the list shows what it returns.
  */
-export function Picker<T extends PickerItem>({ label, placeholder, items, onChoose, empty, footer }: {
+export function Picker<T extends PickerItem>({ label, placeholder, items, onChoose, onActive, empty, footer }: {
   label: string;
   placeholder: string;
   items: (query: string) => T[];
   onChoose: (item: T) => void;
+  /** The highlighted item, as it changes (arrow keys, pointer, typing); undefined when nothing matches. */
+  onActive?: (item: T | undefined) => void;
   empty: string;
   footer: string;
 }) {
@@ -30,11 +32,14 @@ export function Picker<T extends PickerItem>({ label, placeholder, items, onChoo
   useEffect(() => {
     list.current?.children[selected]?.scrollIntoView({ block: "nearest" });
   }, [selected]);
+  const active = shown[selected];
+  useEffect(() => { onActive?.(active); }, [active?.id]);
 
   return (
     <div className="flex min-h-0 flex-col">
       <input
         data-autofocus
+        autoFocus // also when the picker mounts after its dialog opened (a list that loads first)
         className="command-search"
         role="combobox"
         aria-label={label}
@@ -75,7 +80,7 @@ export function Picker<T extends PickerItem>({ label, placeholder, items, onChoo
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => onChoose(item)}
             >
-              <span className="command-icon" aria-hidden="true">{item.icon}</span>
+              {item.icon && <span className="command-icon" aria-hidden="true">{item.icon}</span>}
               <span className="min-w-0 truncate">{item.label}</span>
               {item.detail && <span className="ml-2 text-xs text-muted">{item.detail}</span>}
             </li>

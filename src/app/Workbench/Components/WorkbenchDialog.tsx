@@ -29,6 +29,7 @@ export function WorkbenchDialog({ modal }: { modal: Modal }) {
     <dialog
       ref={dialog}
       className="hurli-dialog"
+      data-modal={modal.id}
       aria-label={modal.label ?? modal.id}
       onCancel={(event) => {
         event.preventDefault();
@@ -42,8 +43,8 @@ export function WorkbenchDialog({ modal }: { modal: Modal }) {
     >
       <header className="flex items-center justify-between border-b border-border px-4 py-2">
         <h2 className="text-sm font-medium">{modal.label ?? modal.id}</h2>
-        <button type="button" className="icon-button" aria-label="Close dialog" data-tooltip="Close dialog" onClick={dismiss}>
-          <X size={18} aria-hidden="true" />
+        <button type="button" className="collection-action -mr-2 text-muted hover:text-foreground" aria-label="Close dialog" data-tooltip="Close dialog" onClick={dismiss}>
+          <X size={14} aria-hidden="true" />
         </button>
       </header>
       <Content close={close} guard={guard} emit={(event, payload) => workbench.emit(event, payload)} />

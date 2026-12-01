@@ -1,10 +1,11 @@
 import { Plugin, type Workbench } from "@artisansdk/workbench";
 import { isTauri } from "@tauri-apps/api/core";
 import { Menu } from "@tauri-apps/api/menu";
-import { Code2, FilePlus2, FileSearch, FlaskConical, FolderOpen, Monitor, Moon, Play, Save, Search, Settings2, Sun, TextWrap, X } from "lucide-react";
+import { Code2, FilePlus2, FileSearch, FlaskConical, FolderOpen, Monitor, Moon, Play, Save, Scale, Search, Settings2, Sun, TextWrap, X } from "lucide-react";
 import { CommandPalette } from "../Workbench/CommandPalette";
 import { FilePicker } from "../Workbench/FilePicker";
 import { timings } from "../Workbench/timing";
+import { OpenSourceLicenses } from "../Compliance/OpenSourceLicenses";
 import { RequestWorkspace } from "./Workspace";
 import { Tree } from "../Collections/Components/Tree";
 import { HeaderActions } from "../Collections/Components/HeaderActions";
@@ -55,6 +56,8 @@ export class WorkspacePlugin extends Plugin {
     });
     workbench.modal({ id: "commands", label: "Commands", component: CommandPalette });
     workbench.modal({ id: "files", label: "Open file by name", component: FilePicker });
+    workbench.modal({ id: "licenses", label: "Open source licenses", component: OpenSourceLicenses });
+    workbench.command({ id: "licenses", label: "Open source licenses", icon: <Scale size={16} />, keywords: ["compliance", "legal", "notices", "third-party", "credits"], run: () => workbench.openModal("licenses") });
     workbench.command({ id: "commands", label: "Show commands", run: () => workbench.openModal("commands") });
     // A measuring aid for the S6.4 budgets, for development builds only.
     if (import.meta.env.DEV) workbench.command({
@@ -166,7 +169,7 @@ export class WorkspacePlugin extends Plugin {
         ] },
         { text: "Request", items: [{ text: "Send", accelerator: "Cmd+Enter", action: run("request.send") }] },
         { text: "View", items: [{ text: "Commands…", accelerator: "Cmd+K", action: run("commands") }, { text: "Settings…", accelerator: "Cmd+,", action: run("settings") }, { item: "Separator" }, { item: "Fullscreen" }] },
-        { text: "Window", items: [{ item: "Minimize" }, { item: "Maximize" }, { item: "Separator" }, { item: "BringAllToFront" }] },
+        { text: "Window", items: [{ item: "Minimize" }, { item: "Maximize" }, { item: "Separator" }, { item: "BringAllToFront" }, { item: "Separator" }, { text: "Compliance", action: run("licenses") }] },
       ],
     });
     await menu.setAsAppMenu();

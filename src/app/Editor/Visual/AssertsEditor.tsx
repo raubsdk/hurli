@@ -149,10 +149,12 @@ export function AssertsEditor({ document, entry, onEditInRaw }: { document: Docu
       {entry.asserts.map((row, index) => {
         const model = fromSource(row);
         const label = `Assertion ${index + 1}`;
+        // `#~` marks one line, so an assertion spanning several (a ``` value) is turned off in Raw.
+        const multiline = row.enabled && row.text.includes("\n");
         return (
           <div key={index} role="listitem" className="visual-assert" data-row-disabled={!row.enabled || undefined}>
-            <input type="checkbox" className="visual-toggle" checked={row.enabled} disabled={disabled}
-              aria-label={`${row.enabled ? "Disable" : "Enable"} ${label.toLowerCase()}`} data-tooltip={row.enabled ? "Disable" : "Enable"}
+            <input type="checkbox" className="visual-toggle" checked={row.enabled} disabled={disabled || multiline}
+              aria-label={`${row.enabled ? "Disable" : "Enable"} ${label.toLowerCase()}`} data-tooltip={multiline ? "Turn off in Raw (spans several lines)" : row.enabled ? "Disable" : "Enable"}
               onChange={() => void document.applyVisual({ kind: "toggle", entry: entry.index, list: "asserts", row: index })} />
             <div className="visual-assert-fields">
               {model ? <AssertFields model={model} label={label} disabled={disabled} onEditInRaw={() => onEditInRaw(row.line.from, row.line.to)}

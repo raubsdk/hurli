@@ -732,6 +732,11 @@ describe("integrated authoring", () => {
 });
 
 describe("parse paths", () => {
+  test("files of only blank lines or comments project (a lone line break once hung)", async () => {
+    for (const source of ["\n", "\n\n", "\r\n", "# only a comment\n", "\n# c\n\n"]) expect(await new HurlParser().project(source)).toEqual([]);
+    expect(await new HurlParser().highlight("\n")).toEqual([]);
+  });
+
   const medium = readFileSync(new URL("../examples/samples/requests/medium.hurl", import.meta.url), "utf8");
 
   test("a syntax error in one request (per-request parse) leaves the others as the whole-file parse reads them", async () => {

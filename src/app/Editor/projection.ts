@@ -220,7 +220,8 @@ const isComment = (line: string) => { const text = line.trim(); return text.star
 export function beforeTrailing(source: string, end: number, blank = true): number {
   let at = end;
   while (at > 0) {
-    const from = source.lastIndexOf("\n", at - 2) + 1; // the line ending at `at`
+    // The line ending at `at`. (lastIndexOf clamps a negative start to 0, so the first line needs its own case.)
+    const from = at < 2 ? 0 : source.lastIndexOf("\n", at - 2) + 1;
     const line = source.slice(from, at);
     if (!isComment(line) && !(blank && !line.trim())) break;
     at = from;

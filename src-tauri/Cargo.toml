@@ -1,8 +1,11 @@
 [package]
 name = "hurli"
 version = "0.1.0"
-description = "A desktop hurl client"
+description = "A local-first desktop HTTP client powered by Hurl"
 authors = ["Joseph Raub"]
+license = "MIT"
+repository = "https://github.com/raubsdk/hurli"
+homepage = "https://hurli.dev"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

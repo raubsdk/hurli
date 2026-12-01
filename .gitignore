@@ -36,3 +36,6 @@ docs/site/out
 
 # Performance samples generated on demand (examples/samples/generate.ts)
 examples/samples/large-folder
+
+# Hurl's integration tests, fetched by `task test:corpus`
+.cache

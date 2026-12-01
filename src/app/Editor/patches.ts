@@ -211,7 +211,8 @@ export function patch(entries: EntryProjection[], source: string, eol: string, i
     const row = entry.asserts[intent.row];
     if (!row) return null;
     if (intent.kind === "remove") return { from: row.line.from, to: row.line.to };
-    // Only the marker changes, as for other rows.
+    // Only the marker changes, as for other rows; it marks one line, so a multi-line assertion can't be turned off here.
+    if (row.enabled && row.text.includes("\n")) return null;
     return row.enabled ? { from: row.line.from, insert: DISABLED } : { from: row.line.from, to: row.start };
   }
   if (intent.kind === "addAssert") {
