@@ -88,7 +88,7 @@ function Tab({ document, index, selected }: { document: DocumentController; inde
   const { ref, isDragging } = useSortable({ id: document.path, index });
   const { dirty } = useSignal(document.changes);
   const deleted = useSignal(document.deleted);
-  const running = useSignal(useService(Execution).state).active?.path === document.path;
+  const running = !!useSignal(useService(Execution).state).running[document.path];
   const close = () => void collections.close(document);
   return (
     <div ref={ref} className="request-tab" data-selected={selected || undefined} data-dirty={dirty || undefined} data-dragging={isDragging || undefined}>

@@ -273,8 +273,8 @@ fn make_folder(directory: &Path, name: &str) -> Result<std::path::PathBuf, Strin
 /// Move or rename a file or folder without replacing an existing destination.
 #[tauri::command]
 pub fn move_document(app: tauri::AppHandle, runner: tauri::State<'_, crate::execution::Runner>, root: String, path: String, directory: String, name: Option<String>) -> Result<String, String> {
-    let active = runner.active.lock().map_err(|_| "Run state unavailable")?;
-    if active.is_some() { return Err("Wait for the request to finish before moving files.".into()); }
+    // ponytail: any run blocks moves and deletes, since a run reads files next to its own; scope it to the run's folder if this gets in the way.
+    if runner.is_running()? { return Err("Wait for running requests to finish before moving files.".into()); }
     let root = regular_path(Path::new(&root))?;
     let source = inside_root(&root, Path::new(&path))?;
     let directory = regular_path(Path::new(&directory))?;
@@ -358,8 +358,8 @@ pub fn finish_delete(pending: tauri::State<'_, DeletedFiles>, id: String) -> Res
 /// Delete a regular file or folder only inside the authorized collection.
 #[tauri::command]
 pub fn delete_document(app: tauri::AppHandle, pending: tauri::State<'_, DeletedFiles>, runner: tauri::State<'_, crate::execution::Runner>, root: String, path: String) -> Result<String, String> {
-    let active = runner.active.lock().map_err(|_| "Run state unavailable")?;
-    if active.is_some() { return Err("Wait for the request to finish before deleting files.".into()); }
+    // ponytail: any run blocks moves and deletes, since a run reads files next to its own; scope it to the run's folder if this gets in the way.
+    if runner.is_running()? { return Err("Wait for running requests to finish before deleting files.".into()); }
     let path = inside_root(Path::new(&root), Path::new(&path))?;
     if !(path.is_file() || path.is_dir()) || !app.fs_scope().is_allowed(&path) {
         return Err("Delete files only within an authorized collection.".into());
@@ -374,6 +374,25 @@ pub fn delete_document(app: tauri::AppHandle, pending: tauri::State<'_, DeletedF
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    /// S6.4 budget: the large sample folder (examples/samples/generate.ts) scans in under 500 ms.
+    /// `cargo test --release scan_large_sample -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn scan_large_sample() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/samples/large-folder");
+        assert!(root.is_dir(), "run `bun examples/samples/generate.ts` first");
+        let mut times = Vec::new();
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            let tree = scan(&root).unwrap();
+            times.push(start.elapsed());
+            assert_eq!(tree.values().flatten().filter(|entry| !entry.is_directory).count(), 2000);
+        }
+        times.sort();
+        println!("scan large-folder: median {:?}", times[2]);
+        assert!(times[2] < std::time::Duration::from_millis(500));
+    }
 
     #[test]
     pub fn reads_documents_whole_or_not_at_all() {

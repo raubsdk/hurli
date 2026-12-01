@@ -21,7 +21,7 @@ export function DocumentWorkspace({ document }: { document: DocumentController }
   const execution = useService(Execution);
   const collections = useService(Collections);
   const split = useDefaultLayout({ id: "hurli.request-response", storage: localStorage });
-  const { active } = useSignal(execution.state);
+  const running = !!useSignal(execution.state).running[document.path];
   const workbench = useWorkbench();
   const external = useSignal(document.external);
   const deleted = useSignal(document.deleted);
@@ -92,8 +92,8 @@ export function DocumentWorkspace({ document }: { document: DocumentController }
           <Save size={14} aria-hidden="true" /> {saving ? "Saving…" : "Save"}
         </button>
         {document.kind === "hurl" && <EnvironmentPicker />}
-        {document.kind === "env" ? null : active ? <button type="button" className="request-button" onClick={() => void execution.cancel()}>
-          <Square size={14} aria-hidden="true" /> Cancel{active.path !== document.path && " run"}
+        {document.kind === "env" ? null : running ? <button type="button" className="request-button" onClick={() => void execution.cancel(document.path)}>
+          <Square size={14} aria-hidden="true" /> Cancel
         </button> : <button type="button" className="request-button" aria-keyshortcuts="Meta+Enter Control+Enter" data-tooltip="Send current source (Cmd/Meta+Enter or Ctrl+Enter)" onClick={() => void execution.send(document)}>
           <Play size={14} aria-hidden="true" /> Send
           <kbd aria-hidden="true" className="ml-2 inline-flex items-center gap-1 self-center text-base leading-none text-muted">

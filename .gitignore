@@ -33,3 +33,6 @@ private_keys
 # Website (docs/)
 docs/site/.next
 docs/site/out
+
+# Performance samples generated on demand (examples/samples/generate.ts)
+examples/samples/large-folder

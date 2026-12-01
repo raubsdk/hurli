@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { undo, redo } from "@codemirror/commands";
 import { HurlParser } from "../src/app/Editor/HurlParser";
 import { completeTemplate, variablesFor } from "../src/app/Editor/variables";
@@ -727,5 +728,31 @@ describe("integrated authoring", () => {
     expect((await edit(three, { kind: "removeEntry", entry: 0 })).after).toBe("# b\nGET http://b\n\n# section\n\n# c\nGET http://c\n");
     expect((await edit(three, { kind: "removeEntry", entry: 1 })).after).toBe("GET http://a\n\n# section\n\n# c\nGET http://c\n");
     expect((await edit(three, { kind: "removeEntry", entry: 2 })).after).toBe("GET http://a\n\n# b\nGET http://b\n\n# section\n");
+  });
+});
+
+describe("parse paths", () => {
+  const medium = readFileSync(new URL("../examples/samples/requests/medium.hurl", import.meta.url), "utf8");
+
+  test("a syntax error in one request (per-request parse) leaves the others as the whole-file parse reads them", async () => {
+    const clean = (await new HurlParser().project(medium))!;
+    const at = medium.indexOf("HTTP 201", medium.indexOf("# Request 10\n"));
+    const broken = (await new HurlParser().project(`${medium.slice(0, at)}HTTP ?01${medium.slice(at + 8)}`))!;
+    expect(broken.length).toBe(clean.length);
+    expect(broken[9].editable).toBe(false);
+    broken.forEach((entry, k) => { if (k !== 9) expect(entry).toEqual(clean[k]); });
+  });
+
+  test("incremental re-parses project like a fresh parse", async () => {
+    const incremental = new HurlParser();
+    let text = medium;
+    let seed = 7;
+    const random = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+    for (let step = 0; step < 40; step++) {
+      const at = random(text.length);
+      text = step % 3 === 2 ? text.slice(0, at) + text.slice(at + random(20)) : text.slice(0, at) + ["x", "\n", "#", " ", "{{", "HTTP 200\n"][random(6)] + text.slice(at);
+      expect(await incremental.project(text)).toEqual((await new HurlParser().project(text))!);
+      expect(await incremental.highlight(text)).toEqual((await new HurlParser().highlight(text))!);
+    }
   });
 });

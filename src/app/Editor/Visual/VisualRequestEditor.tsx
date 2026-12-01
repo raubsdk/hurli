@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState } from "react";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { useService, useSignal } from "@artisansdk/architect/react";
 import { invoke } from "@tauri-apps/api/core";
 import { Plus } from "lucide-react";
 import type { DocumentController } from "../DocumentController";
 import type { EntryProjection } from "../projection";
-import { EntryCard } from "./EntryCard";
+import { EntryCard, type CardView } from "./EntryCard";
 import { Execution } from "../../Execution/Execution";
 import { runsByEntry } from "./runs";
 import { VariablesContext } from "./VariableInput";
 import { variablesFor } from "../variables";
 
 interface Diagnostic { line: number | null; message: string }
-
 
 /**
  * The Visual editor: every request in the file as a card, top to bottom like a flow. It reads a projection of the
@@ -21,13 +21,35 @@ interface Diagnostic { line: number | null; message: string }
 export function VisualRequestEditor({ document, onEditInRaw }: { document: DocumentController; onEditInRaw: (from: number, to: number) => void }) {
   const { version } = useSignal(document.changes);
   const execution = useService(Execution);
-  const { active, results } = useSignal(execution.state);
+  const { running: runsInProgress, results } = useSignal(execution.state);
   const record = results[document.path];
-  const running = active?.path === document.path;
+  const active = runsInProgress[document.path] ?? null;
+  const running = !!active;
   const [projection, setProjection] = useState<{ version: number; entries: EntryProjection[] | null } | null>(null);
   const [diagnostic, setDiagnostic] = useState<{ version: number; value: Diagnostic | null } | null>(null);
   /** The entry count before Add request, so the card that appears after it takes focus. */
   const [added, setAdded] = useState<number | null>(null);
+  // Only the cards in view (and a few past it) are mounted, so a file with hundreds of requests opens and re-renders
+  // like a small one. Heights are measured as cards render (estimated until then), and the scroll position is corrected
+  // when a card above the view changes height. The card holding focus stays mounted when it scrolls out of view.
+  const scroller = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const focused = useRef<number | null>(null);
+  const virtualizer = useVirtualizer({
+    count: projection?.entries?.length || 1,
+    getScrollElement: () => scroller.current,
+    estimateSize: () => 220, // a typical expanded card
+    gap: 12,
+    overscan: 3,
+    scrollMargin: list.current?.offsetTop ?? 0,
+    rangeExtractor: (range) => {
+      const indexes = defaultRangeExtractor(range);
+      const keep = focused.current;
+      return keep === null || keep >= range.count || indexes.includes(keep) ? indexes : [...indexes, keep].sort((x, y) => x - y);
+    },
+  });
+  const views = useRef(new Map<number, CardView>());
+  const viewOf = (index: number) => views.current.get(index) ?? views.current.set(index, { expanded: true, tab: "headers" }).get(index)!;
   const addRequest = () => {
     const before = projection?.entries?.length ?? 0;
     void document.applyVisual({ kind: "addEntry", method: "GET", url: "https://example.com" }).then((result) => { if (result === "applied") setAdded(before); });
@@ -48,6 +70,9 @@ export function VisualRequestEditor({ document, onEditInRaw }: { document: Docum
     </button>
   );
 
+  useEffect(() => {
+    if (added !== null && added < (projection?.entries?.length ?? 0)) virtualizer.scrollToIndex(added, { align: "end" });
+  }, [added, projection, virtualizer]);
   useEffect(() => {
     let live = true;
     void document.parser?.project(document.state.doc.toString()).then((entries) => { if (live) setProjection({ version, entries }); });
@@ -79,20 +104,29 @@ export function VisualRequestEditor({ document, onEditInRaw }: { document: Docum
   const runs = record?.result && !running ? runsByEntry(record.result, record.version !== version) : null;
   return (
     // Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z reach the document's history here too; inside a field they stay the field's own.
-    <div className="visual-editor" onKeyDown={(event) => {
+    <div ref={scroller} className="visual-editor" onKeyDown={(event) => {
       if (event.key.toLowerCase() !== "z" || !(event.metaKey || event.ctrlKey) || event.altKey) return;
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
       if (document.history(event.shiftKey ? "redo" : "undo")) event.preventDefault();
     }}>
       {problem && owner < 0 && <p role="alert" className="entry-card-problem whitespace-pre-wrap">{problem.message}</p>}
-      {entries.map((entry) => (
-        <VariablesContext.Provider key={entry.index} value={() => variablesFor(projection.entries ?? [], entry.index, document.environmentVariables())}>
-          <EntryCard document={document} entry={entry} run={runs ? runs.get(entry.index) ?? "not-run" : null} running={!!active}
-            inRun={running && (active!.toEntry === null || entry.index < active!.toEntry)}
-            onRunToHere={() => void execution.send(document, entry.index + 1)} onShowResponse={() => execution.showEntry(document.path, entry.index + 1)} problem={owner === entry.index ? problem!.message.split("\n")[0].replace(/^error:\s*/, "") : null} onEditInRaw={onEditInRaw} isNew={added === entry.index}
-            onDraftMethod={setDraftMethod} onDraftUrl={draftUrl} />
-        </VariablesContext.Provider>
-      ))}
+      <div ref={list} className="visual-cards" style={{ height: virtualizer.getTotalSize() }}
+        onFocus={(event) => { const slot = (event.target as Element).closest(".visual-card-slot"); focused.current = slot ? Number(slot.getAttribute("data-index")) : null; }}
+        onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) focused.current = null; }}>
+        {virtualizer.getVirtualItems().map(({ index, start }) => {
+          const entry = entries[index];
+          return (
+            <div key={index} data-index={index} ref={virtualizer.measureElement} className="visual-card-slot" style={{ transform: `translateY(${start - virtualizer.options.scrollMargin}px)` }}>
+              <VariablesContext.Provider value={() => variablesFor(projection.entries ?? [], entry.index, document.environmentVariables())}>
+                <EntryCard view={viewOf(entry.index)} document={document} entry={entry} run={runs ? runs.get(entry.index) ?? "not-run" : null} running={running}
+                  inRun={!!active && (active.toEntry === null || entry.index < active.toEntry)}
+                  onRunToHere={() => void execution.send(document, entry.index + 1)} onShowResponse={() => execution.showEntry(document.path, entry.index + 1)} problem={owner === entry.index ? problem!.message.split("\n")[0].replace(/^error:\s*/, "") : null} onEditInRaw={onEditInRaw} isNew={added === entry.index}
+                  onDraftMethod={setDraftMethod} onDraftUrl={draftUrl} />
+              </VariablesContext.Provider>
+            </div>
+          );
+        })}
+      </div>
       {!entries[0].draft && addButton}
     </div>
   );

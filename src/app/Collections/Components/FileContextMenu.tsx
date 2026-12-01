@@ -16,7 +16,9 @@ import { RenameField } from "./RenameField";
 export function FileContextMenu({ entry, children, disabled, startRenaming = false, onRenameEnd, onCreated, onNewEnvironment }: { entry: Entry; children: ReactNode; disabled: boolean; startRenaming?: boolean; onRenameEnd?: () => void; onCreated?: (path: string) => void; onNewEnvironment?: () => void }) {
   const collections = useService(Collections);
   const execution = useService(Execution);
-  const { active } = useSignal(execution.state);
+  const { running } = useSignal(execution.state);
+  // Moves and deletes wait for every run (Rust refuses them meanwhile); Run waits only for this file's own.
+  const busy = Object.keys(running).length > 0;
   const workbench = useWorkbench();
   const anchor = useRef<HTMLSpanElement>(null);
   // Environment files open and rename like requests, but don't run or duplicate.
@@ -66,13 +68,13 @@ export function FileContextMenu({ entry, children, disabled, startRenaming = fal
       workbench.toast(String(error), { variant: "negative" });
     }
   };
-  return <div ref={row} onDoubleClick={() => { if (!entry.isDirectory && !disabled && !active) setRenaming(true); }} onContextMenu={(event) => {
+  return <div ref={row} onDoubleClick={() => { if (!entry.isDirectory && !disabled && !busy) setRenaming(true); }} onContextMenu={(event) => {
     event.preventDefault(); event.stopPropagation();
     if (disabled) return;
     row.current?.querySelector<HTMLButtonElement>("button")?.focus();
     setPosition({ x: event.clientX, y: event.clientY });
   }} onKeyDown={(event) => {
-    if (event.key === "F2" && !renaming && !disabled && !active) {
+    if (event.key === "F2" && !renaming && !disabled && !busy) {
       event.preventDefault();
       setRenaming(true);
     } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
@@ -105,11 +107,11 @@ export function FileContextMenu({ entry, children, disabled, startRenaming = fal
         {onNewEnvironment && <MenuItem id="new-environment" textValue="New environment" className="file-context-item"><SlidersHorizontal size={16} aria-hidden="true" />New environment</MenuItem>}
         {entry.isDirectory && <MenuItem id="new-folder" textValue="New folder" className="file-context-item"><FolderPlus size={16} aria-hidden="true" />New folder</MenuItem>}
         {!entry.isDirectory && <MenuItem id="open" textValue="Open" className="file-context-item"><FileCode2 size={16} aria-hidden="true" />Open</MenuItem>}
-        {hurl && <MenuItem id="run" textValue="Run" isDisabled={!!active} className="file-context-item"><Play size={16} aria-hidden="true" />Run</MenuItem>}
-        <MenuItem id="rename" textValue="Rename" isDisabled={!!active} className="file-context-item"><Pencil size={16} aria-hidden="true" />Rename</MenuItem>
+        {hurl && <MenuItem id="run" textValue="Run" isDisabled={!!running[entry.path]} className="file-context-item"><Play size={16} aria-hidden="true" />Run</MenuItem>}
+        <MenuItem id="rename" textValue="Rename" isDisabled={busy} className="file-context-item"><Pencil size={16} aria-hidden="true" />Rename</MenuItem>
         {hurl && <MenuItem id="duplicate" textValue="Duplicate" className="file-context-item"><Copy size={16} aria-hidden="true" />Duplicate</MenuItem>}
         <MenuItem id="reveal" textValue={revealLabel} className="file-context-item"><FolderSearch size={16} aria-hidden="true" />{revealLabel}</MenuItem>
-        <MenuItem id="delete" textValue="Delete" isDisabled={!!active} className="file-context-item" data-variant="destructive"><Trash2 size={16} aria-hidden="true" />Delete</MenuItem>
+        <MenuItem id="delete" textValue="Delete" isDisabled={busy} className="file-context-item" data-variant="destructive"><Trash2 size={16} aria-hidden="true" />Delete</MenuItem>
       </Menu>
     </Popover>
   </div>;

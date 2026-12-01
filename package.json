@@ -28,6 +28,7 @@
     "@lezer/common": "^1.5.6",
     "@lezer/highlight": "^1.2.5",
     "@raubjo/tooltip": "github:RaubJo/tooltip#9f1a79041b8406799cb8fd0d560096f5e792921d",
+    "@tanstack/react-virtual": "^3.14.31",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",
     "@tauri-apps/plugin-fs": "^2",

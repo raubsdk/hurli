@@ -14,38 +14,56 @@ use crate::environments;
 use crate::process;
 use crate::report::{self, RunResult};
 
-/// Only one run can own the engine at a time. Finished runs keep their report folder, keyed by run ID,
-/// so the UI can read and save whole bodies; the UI releases them, and exit clears the rest.
+/// Runs in progress, keyed by run ID, so different files run at once; each has its own cancel, time limits and
+/// report folder. A saved file has at most one run (`path`); the UI also keeps Send from starting a second.
+/// Finished runs keep their report folder, keyed by run ID, so the UI can read and save whole bodies; the UI
+/// releases them, and exit clears the rest.
 #[derive(Default)]
 pub struct Runner {
-    pub active: Arc<Mutex<Option<Running>>>,
+    pub active: Arc<Mutex<HashMap<String, Running>>>,
     pub runs: Mutex<HashMap<String, tempfile::TempDir>>,
 }
 
 /// Cancellation is registered before either sidecar starts.
 pub struct Running {
-    pub id: String,
+    /// The saved file being run; None for an untitled request.
+    pub path: Option<std::path::PathBuf>,
     pub cancel: watch::Sender<bool>,
 }
 
-/// Release the run slot even if its command future is dropped.
+impl Runner {
+    /// Asks every run to stop (app exit); each reaps its engine and drops its entry when it ends.
+    pub fn cancel_all(&self) -> bool {
+        self.active.lock().map(|active| {
+            active.values().for_each(|run| { let _ = run.cancel.send(true); });
+            !active.is_empty()
+        }).unwrap_or(false)
+    }
+
+    pub fn is_running(&self) -> Result<bool, String> {
+        Ok(!self.active.lock().map_err(|_| "Run state unavailable")?.is_empty())
+    }
+}
+
+/// Removes its run from the registry even if the command future is dropped.
 pub struct Lease {
-    pub active: Arc<Mutex<Option<Running>>>,
+    pub active: Arc<Mutex<HashMap<String, Running>>>,
+    pub id: String,
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
         if let Ok(mut active) = self.active.lock() {
-            active.take();
+            active.remove(&self.id);
         }
     }
 }
 
-/// Cancel only the caller's current run; stale requests cannot cancel a newer run.
+/// Cancel one run by its ID; an unknown or finished ID does nothing.
 #[tauri::command]
 pub fn cancel_run(id: String, runner: tauri::State<'_, Runner>) -> Result<(), String> {
     let active = runner.active.lock().map_err(|_| "Run state unavailable")?;
-    if let Some(run) = active.as_ref().filter(|run| run.id == id) {
+    if let Some(run) = active.get(&id) {
         let _ = run.cancel.send(true);
     }
     Ok(())
@@ -70,13 +88,16 @@ pub async fn run_hurl(
         return Err("The source exceeds the 2 MB editor limit.".into());
     }
     let scratch = tempfile::Builder::new().prefix("hurli-scratch-").tempdir().map_err(|e| e.to_string())?;
+    let mut file = None;
     let directory = match (path, directory) {
         (Some(path), _) => {
             let path = Path::new(&path).canonicalize().map_err(|_| "The source file is missing or unreadable")?;
             if !path.is_file() || !app.fs_scope().is_allowed(&path) {
                 return Err("Open this file's collection folder before running it.".into());
             }
-            path.parent().ok_or("The source file has no parent directory")?.to_path_buf()
+            let parent = path.parent().ok_or("The source file has no parent directory")?.to_path_buf();
+            file = Some(path);
+            parent
         }
         (None, Some(directory)) => {
             let directory = Path::new(&directory).canonicalize().map_err(|_| "The collection folder is missing or unreadable")?;
@@ -102,14 +123,12 @@ pub async fn run_hurl(
     let (sender, mut cancel) = watch::channel(false);
     {
         let mut active = runner.active.lock().map_err(|_| "Run state unavailable")?;
-        if active.is_some() {
-            return Err("A request is already running. Cancel it or wait for it to finish.".into());
+        if active.contains_key(&id) || (file.is_some() && active.values().any(|run| run.path == file)) {
+            return Err("This file is already running. Cancel it or wait for it to finish.".into());
         }
-        *active = Some(Running { id: id.clone(), cancel: sender });
+        active.insert(id.clone(), Running { path: file, cancel: sender });
     }
-    let _lease = Lease {
-        active: Arc::clone(&runner.active),
-    };
+    let _lease = Lease { active: Arc::clone(&runner.active), id: id.clone() };
     let environment = environment.as_ref().map(|(root, id)| (root.as_path(), id.as_str()));
     let (result, folder) = run_snapshot(directory, &source, environment, to_entry, &mut cancel).await?;
     runner.runs.lock().map_err(|_| "Run state unavailable")?.insert(id, folder);
@@ -328,6 +347,79 @@ pub mod tests {
         .unwrap();
         assert!(error.contains("output option"));
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    /// S6.6: two runs in flight at once; cancelling one leaves the other running, and its result intact.
+    #[tokio::test]
+    pub async fn concurrent_runs_cancel_independently() {
+        let slow = TcpListener::bind("127.0.0.1:0").unwrap();
+        let fast = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (slow_address, fast_address) = (slow.local_addr().unwrap(), fast.local_addr().unwrap());
+        let (slow_seen, slow_received) = tokio::sync::oneshot::channel();
+        let (fast_seen, fast_received) = tokio::sync::oneshot::channel();
+        let (cancelled, cancel_done) = std::sync::mpsc::channel::<()>();
+        let slow_server = std::thread::spawn(move || {
+            let (mut stream, _) = slow.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut buffer = [0; 4096];
+            assert!(stream.read(&mut buffer).unwrap() > 0);
+            slow_seen.send(()).unwrap();
+            assert_eq!(stream.read(&mut buffer).unwrap(), 0); // closed by the cancel
+        });
+        let fast_server = std::thread::spawn(move || {
+            let (mut stream, _) = fast.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut buffer = [0; 4096];
+            assert!(stream.read(&mut buffer).unwrap() > 0);
+            fast_seen.send(()).unwrap();
+            // Answer only after the other run has been cancelled, so both were in flight together.
+            cancel_done.recv_timeout(Duration::from_secs(10)).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").unwrap();
+        });
+        let (slow_directory, fast_directory) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (slow_cancel, mut slow_receiver) = watch::channel(false);
+        let (_fast_cancel, mut fast_receiver) = watch::channel(false);
+        let slow_source = format!("GET http://{slow_address}/\n");
+        let fast_source = format!("GET http://{fast_address}/\nHTTP 200\n");
+        let slow_run = run_snapshot(slow_directory.path(), &slow_source, None, None, &mut slow_receiver);
+        let fast_run = run_snapshot(fast_directory.path(), &fast_source, None, None, &mut fast_receiver);
+        let control = async {
+            slow_received.await.unwrap();
+            fast_received.await.unwrap();
+            slow_cancel.send(true).unwrap();
+        };
+        let (slow_result, fast_result, ()) = tokio::join!(slow_run, fast_run, async {
+            control.await;
+            // The slow run's engine is reaped before the fast server answers.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            cancelled.send(()).unwrap();
+        });
+        assert!(slow_result.err().unwrap().contains("cancelled"));
+        let (result, folder) = fast_result.unwrap();
+        assert!(result.success);
+        let body = result.entries[0].calls[0].response.body.as_deref().unwrap();
+        assert_eq!(std::fs::read(report::body_path(&folder.path().join("report"), body).unwrap()).unwrap(), b"ok");
+        slow_server.join().unwrap();
+        fast_server.join().unwrap();
+    }
+
+    /// The registry: cancel reaches only its run, a lease removes only its own entry, and exit cancels all.
+    #[test]
+    pub fn registry_tracks_runs_by_id() {
+        let runner = Runner::default();
+        let (first, first_cancel) = watch::channel(false);
+        let (second, second_cancel) = watch::channel(false);
+        runner.active.lock().unwrap().insert("a".into(), Running { path: None, cancel: first });
+        runner.active.lock().unwrap().insert("b".into(), Running { path: None, cancel: second });
+        let lease = Lease { active: Arc::clone(&runner.active), id: "a".into() };
+        if let Some(run) = runner.active.lock().unwrap().get("b") { run.cancel.send(true).unwrap(); }
+        assert!(!*first_cancel.borrow() && *second_cancel.borrow());
+        drop(lease);
+        assert_eq!(runner.active.lock().unwrap().keys().collect::<Vec<_>>(), ["b"]);
+        assert!(runner.is_running().unwrap());
+        assert!(runner.cancel_all());
+        runner.active.lock().unwrap().clear();
+        assert!(!runner.is_running().unwrap() && !runner.cancel_all());
     }
 
     #[tokio::test]

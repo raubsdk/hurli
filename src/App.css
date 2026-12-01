@@ -233,7 +233,9 @@ code, kbd { font-family: var(--font-mono); }
 span.http-method, .http-method .select-trigger > :not(svg), .select-item.http-method { color: var(--method); font-weight: 600; }
 
 /* Visual editor: one card per request, stacked like a flow. */
-.visual-editor { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px; font-size: 13px; }
+.visual-editor { position: relative; overflow-anchor: none; flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px; font-size: 13px; }
+.visual-cards { position: relative; flex-shrink: 0; }
+.visual-card-slot { position: absolute; top: 0; left: 0; width: 100%; }
 .entry-card { border: 1px solid var(--border); border-radius: 8px; background: var(--background); }
 .entry-card[data-readonly] { background: var(--surface); }
 .entry-card-header { display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 4px; }

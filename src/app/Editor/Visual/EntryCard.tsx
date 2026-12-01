@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ChevronRight, Code2, Eye, EyeOff, LoaderCircle, Play, Trash2 } from "lucide-react";
 import { useWorkbench } from "@artisansdk/workbench/react";
-import { Button as AriaButton, Tab, TabList, TabPanel, Tabs } from "react-aria-components";
+import { Button as AriaButton, Tab, TabList, TabPanel, Tabs, type Key } from "react-aria-components";
 import { Collapsible, CollapsibleContent } from "../../../components/ui/collapsible";
 import { Select } from "../../../components/ui/select";
 import type { DocumentController } from "../DocumentController";
@@ -14,6 +14,8 @@ import { AuthEditor } from "./AuthEditor";
 import { authOf } from "../auth";
 import { SourceField } from "./SourceField";
 import type { EntryRun } from "./runs";
+
+export interface CardView { expanded: boolean; tab: Key }
 
 const methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
@@ -62,7 +64,7 @@ function LastRun({ run, index, onShowResponse }: { run: EntryRun | "not-run"; in
 }
 
 /** One request of the file: a collapsible card with its method, URL, query params and headers. */
-export function EntryCard({ document, entry, problem, onEditInRaw, isNew = false, onDraftMethod, onDraftUrl, run = null, running = false, inRun = false, onRunToHere, onShowResponse }: {
+export function EntryCard({ document, entry, problem, onEditInRaw, isNew = false, onDraftMethod, onDraftUrl, run = null, running = false, inRun = false, onRunToHere, onShowResponse, view }: {
   document: DocumentController;
   entry: EntryProjection;
   /** This request in the last run, "not-run" when the run stopped before it, null with no run (or while one runs). */
@@ -82,6 +84,9 @@ export function EntryCard({ document, entry, problem, onEditInRaw, isNew = false
   /** For the draft card: its method and URL aren't in the file yet, so the editor creates the request from them. */
   onDraftMethod?: (method: string) => void;
   onDraftUrl?: (url: string) => void;
+  /** Whether the card is expanded and which tab shows, kept by the list so a card that scrolls far away (and is
+   *  unmounted, see VisualRequestEditor) comes back as it was. */
+  view?: CardView;
 }) {
   const method = entry.method?.text ?? "";
   const disabled = !entry.editable;
@@ -90,7 +95,7 @@ export function EntryCard({ document, entry, problem, onEditInRaw, isNew = false
     if (result === "applied") workbench.toast(`Request ${entry.index + 1} deleted.`, { action: { label: "Undo", onClick: () => { document.history("undo"); } } });
   });
   return (
-    <Collapsible defaultExpanded className="entry-card" data-readonly={disabled || undefined}>
+    <Collapsible defaultExpanded={view?.expanded ?? true} onExpandedChange={(expanded) => { if (view) view.expanded = expanded; }} className="entry-card" data-readonly={disabled || undefined}>
       {({ isExpanded }) => <>
         <div className="entry-card-header">
           <AriaButton slot="trigger" className="entry-card-trigger">
@@ -127,7 +132,7 @@ export function EntryCard({ document, entry, problem, onEditInRaw, isNew = false
               <SourceField label={`Request ${entry.index + 1} URL`} value={composedUrl(entry)} disabled={disabled} autoFocus={isNew} className="min-w-0 flex-1 font-mono"
                 placeholder="https://example.com" onChange={(value) => entry.draft ? onDraftUrl?.(value) : document.applyVisual({ kind: "composeUrl", entry: entry.index, value })} />
             </div>
-            <Tabs defaultSelectedKey="headers" className="mt-3">
+            <Tabs defaultSelectedKey={view?.tab ?? "headers"} onSelectionChange={(tab) => { if (view) view.tab = tab; }} className="mt-3">
               <TabList aria-label={`Request ${entry.index + 1} sections`} className="response-tabs">
                 <Tab id="headers" className="response-tab">Headers{entry.headers.length ? ` (${entry.headers.length})` : ""}</Tab>
                 <Tab id="params" className="response-tab">Params{(entry.params.length + entry.urlParams.length) ? ` (${entry.params.length + entry.urlParams.length})` : ""}</Tab>

@@ -45,8 +45,9 @@ export interface RunResult {
 export type StopKind = "cancelled" | "limit" | "launch";
 
 export interface ExecutionState {
-  /** The run in progress; `toEntry` (1-based) when it stops at that request ("Run to here"). */
-  active: { id: string; path: string; toEntry: number | null } | null;
+  /** Runs in progress, by file path (a file has at most one); `toEntry` (1-based) when it stops at that request
+   *  ("Run to here"). Different files run at once. */
+  running: Record<string, { id: string; toEntry: number | null }>;
   /** A request card's "View response": the response pane shows that entry (1-based). `seq` repeats a request. */
   focus: { path: string; entry: number; seq: number } | null;
   /** The latest run of each open file. `id` names the run's kept bodies in Rust. */
@@ -54,7 +55,7 @@ export interface ExecutionState {
 }
 
 export class Execution {
-  public readonly state = new Signal<ExecutionState>({ active: null, focus: null, results: {} });
+  public readonly state = new Signal<ExecutionState>({ running: {}, focus: null, results: {} });
 
   /** `environment` gives the chosen environment at send time (see Environments.current). */
   public constructor(protected readonly environment: () => { root: string; environment: string } | null = () => null) {}
@@ -64,14 +65,15 @@ export class Execution {
     this.state.update((state) => ({ ...state, focus: { path, entry, seq: (state.focus?.seq ?? 0) + 1 } }));
   }
 
-  /** Runs the file, or with `toEntry` (1-based) only its requests up to that one ("Run to here"). */
+  /** Runs the file, or with `toEntry` (1-based) only its requests up to that one ("Run to here"). A file already
+   *  running is left alone: Send doesn't queue or restart it. */
   public async send(document: DocumentController, toEntry?: number): Promise<void> {
-    if (document.moving || document.kind !== "hurl" || this.state.get().active) return;
+    if (document.moving || document.kind !== "hurl" || this.state.get().running[document.path]) return;
     const id = crypto.randomUUID();
     const version = document.changes.get().version;
     const source = document.snapshot();
     this.release(this.state.get().results[document.path]?.id);
-    this.state.update((state) => ({ ...state, active: { id, path: document.path, toEntry: toEntry ?? null }, results: {
+    this.state.update((state) => ({ ...state, running: { ...state.running, [document.path]: { id, toEntry: toEntry ?? null } }, results: {
       ...state.results, [document.path]: { id, version, result: null, error: null, stop: null },
     } }));
     try {
@@ -86,15 +88,17 @@ export class Execution {
     }
   }
 
-  public async cancel(): Promise<void> {
-    const active = this.state.get().active;
-    if (!active) return;
+  /** Cancels the file's run; other files' runs go on. */
+  public async cancel(path: string): Promise<void> {
+    const run = this.state.get().running[path];
+    if (!run) return;
     try {
-      await invoke("cancel_run", { id: active.id });
+      await invoke("cancel_run", { id: run.id });
     } catch {
-      this.state.update((state) => state.active?.id !== active.id ? state : ({ ...state, results: {
-        ...state.results, [active.path]: { ...state.results[active.path], error: "Could not cancel the request. The run will stop at its time limit." },
-      } }));
+      this.state.update((state) => {
+        const now = this.pathOf(state, run.id);
+        return now === null ? state : { ...state, results: { ...state.results, [now]: { ...state.results[now], error: "Could not cancel the request. The run will stop at its time limit." } } };
+      });
     }
   }
 
@@ -102,40 +106,54 @@ export class Execution {
   public move(from: string, to: string): void {
     this.state.update((state) => {
       const record = state.results[from];
-      if (from === to || (!record && state.active?.path !== from)) return state;
+      const run = state.running[from];
+      if (from === to || (!record && !run)) return state;
       const results = { ...state.results };
+      const running = { ...state.running };
       if (record) {
         delete results[from];
         results[to] = record;
       }
-      return { ...state, active: state.active?.path === from ? { ...state.active, path: to } : state.active, results };
+      if (run) {
+        delete running[from];
+        running[to] = run;
+      }
+      return { ...state, running, results };
     });
   }
 
   /** Drops results, and their kept bodies, for files that are no longer open. */
   public keepOnly(paths: string[]): void {
-    const { active, results } = this.state.get();
-    const stale = Object.keys(results).filter((path) => !paths.includes(path) && path !== active?.path);
+    const { running, results } = this.state.get();
+    const stale = Object.keys(results).filter((path) => !paths.includes(path) && !running[path]);
     if (!stale.length) return;
     stale.forEach((path) => this.release(results[path].id));
     this.state.update((state) => ({ ...state, results: Object.fromEntries(Object.entries(state.results).filter(([path]) => !stale.includes(path))) }));
   }
 
   public stop(): void {
-    void this.cancel();
+    Object.keys(this.state.get().running).forEach((path) => void this.cancel(path));
   }
 
   protected release(id: string | undefined): void {
     if (id) void invoke("release_run", { run: id }).catch(() => { /* the folder is deleted at exit anyway */ });
   }
 
+  /** The path a run belongs to now (it follows its document through a first save or rename), or null when done. */
+  protected pathOf(state: ExecutionState, id: string): string | null {
+    return Object.entries(state.running).find(([, run]) => run.id === id)?.[0] ?? null;
+  }
+
   protected finish(id: string, version: number, result: RunResult | null, error: string | null): void {
-    const active = this.state.get().active;
-    if (active?.id !== id) return;
-    const path = active.path; // follows the document if it was saved or renamed mid-run
+    const path = this.pathOf(this.state.get(), id);
+    if (path === null) return;
     // "CANCELLED: Run cancelled." → kind and sentence. Other errors (authorization, report reading) have no prefix.
     const prefix = error ? /^(CANCELLED|LIMIT|LAUNCH): ([\s\S]*)$/.exec(error) : null;
     const stop = prefix ? prefix[1].toLowerCase() as StopKind : null;
-    this.state.update((state) => ({ ...state, active: null, results: { ...state.results, [path]: { id, version, result, error: prefix ? prefix[2] : error, stop } } }));
+    this.state.update((state) => {
+      const running = { ...state.running };
+      delete running[path];
+      return { ...state, running, results: { ...state.results, [path]: { id, version, result, error: prefix ? prefix[2] : error, stop } } };
+    });
   }
 }

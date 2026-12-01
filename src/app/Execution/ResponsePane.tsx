@@ -35,7 +35,7 @@ function suggestedName(url: string, contentType: string): string {
 export function ResponsePane({ document, minimized = false, onToggleMinimized }: { document: DocumentController; minimized?: boolean; onToggleMinimized?: () => void }) {
   const execution = useService(Execution);
   const workbench = useWorkbench();
-  const { active, results, focus } = useSignal(execution.state);
+  const { running: runsInProgress, results, focus } = useSignal(execution.state);
   const { version } = useSignal(document.changes);
   const record = results[document.path];
   const [selected, setSelected] = useState(0);
@@ -60,7 +60,7 @@ export function ResponsePane({ document, minimized = false, onToggleMinimized }:
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [expanded]);
-  const running = active?.path === document.path;
+  const running = !!runsInProgress[document.path];
   const calls = record?.result?.entries.flatMap((entry) => entry.calls.map((call, index) => ({ ...call, entry, index }))) ?? [];
   const position = Math.min(selected, calls.length - 1);
   const call = calls[position];

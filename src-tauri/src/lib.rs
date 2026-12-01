@@ -71,23 +71,13 @@ pub fn run() {
                 } else {
                     let runner = app.state::<execution::Runner>();
                     let active = std::sync::Arc::clone(&runner.active);
-                    let running = active
-                        .lock()
-                        .map(|slot| {
-                            if let Some(run) = slot.as_ref() {
-                                let _ = run.cancel.send(true);
-                                true
-                            } else {
-                                false
-                            }
-                        })
-                        .unwrap_or(false);
+                    let running = runner.cancel_all();
                     if running {
                         api.prevent_exit();
                         let app = app.clone();
                         tauri::async_runtime::spawn(async move {
-                            // Let the command reap its child and delete its temporary report.
-                            while active.lock().map(|slot| slot.is_some()).unwrap_or(false) {
+                            // Let every run reap its engine and delete its temporary report.
+                            while active.lock().map(|runs| !runs.is_empty()).unwrap_or(false) {
                                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
                             }
                             app.exit(0);

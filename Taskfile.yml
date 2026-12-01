@@ -27,6 +27,13 @@ tasks:
       - bun test
       - cd src-tauri && cargo test
 
+  bench:
+    desc: Generate the performance samples and time them against the S6.4 budgets (examples/samples).
+    cmds:
+      - bun examples/samples/generate.ts
+      - bun test ./examples/samples/bench.ts
+      - cd src-tauri && cargo test --release scan_large_sample -- --ignored --nocapture
+
   sidecars:
     desc: Download the pinned Hurl engines and grammar. Defaults to this machine; pass targets after --, e.g. -- universal-apple-darwin
     cmd: bash scripts/sidecars.sh {{.CLI_ARGS}}
