@@ -137,7 +137,11 @@ tasks:
       # The repository the website's Downloads page reads releases from (NEXT_PUBLIC_RELEASE_REPOSITORY).
       REPO: raubsdk/hurli
     cmds:
-      - gh release view {{.TAG}} --repo {{.REPO}} >/dev/null 2>&1 || gh release create {{.TAG}} --repo {{.REPO}} --draft --title "Hurli {{.TAG}}" --target "$(git rev-parse HEAD)" --generate-notes
+      # docs/release-notes/<tag>.md, when written, leads the notes; GitHub appends the changelog link.
+      - >-
+        gh release view {{.TAG}} --repo {{.REPO}} >/dev/null 2>&1 ||
+        gh release create {{.TAG}} --repo {{.REPO}} --draft --title "Hurli {{.TAG}}" --target "$(git rev-parse HEAD)"
+        $(test -f docs/release-notes/{{.TAG}}.md && echo --notes-file docs/release-notes/{{.TAG}}.md) --generate-notes
       - >-
         gh release upload {{.TAG}} --repo {{.REPO}} --clobber
         src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg

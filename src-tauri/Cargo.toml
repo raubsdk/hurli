@@ -1,8 +1,8 @@
 [package]
 name = "hurli"
-version = "0.1.0"
+version = "0.2.0"
 description = "A local-first desktop HTTP client powered by Hurl"
-authors = ["Joseph Raub"]
+authors = ["Joseph Raub <joseph@raubstudios.com>"]
 license = "MIT"
 repository = "https://github.com/raubsdk/hurli"
 homepage = "https://hurli.dev"
