@@ -31,6 +31,10 @@ export function describe(record: RunRecord): Description | null {
     case "tls": return { icon: icon(ShieldAlert), title: "TLS error", detail: `The secure connection failed${at}. Check the server’s certificate, and that the URL’s scheme and port are right.${earlier}`, failed: true };
     case "connection": return { icon: icon(Unplug), title: "Couldn’t connect", detail: `Nothing accepted the connection${at}. Check the host and port, and that the server is running.${earlier}`, failed: true };
     case "dns": return { icon: icon(Globe), title: "Host not found", detail: `The host name couldn’t be resolved${at}. Check the URL and your network.${earlier}`, failed: true };
+    case "variable": {
+      const name = /you must set the variable (\S+)/.exec(result.diagnostics)?.[1];
+      return { icon: icon(CircleAlert), title: "Missing variable", detail: `${name ? `{{${name}}}` : "A variable"} has no value${at}. Choose an environment that sets it, or capture it in an earlier request.${earlier}`, failed: true };
+    }
     case "runtime": return { icon: icon(CircleAlert), title: "Request failed", detail: `Hurl stopped${at}. The details below say why.${earlier}`, failed: true };
     case "engine": return { icon: icon(CircleAlert), title: "Hurl error", detail: `Hurl exited unexpectedly${result.exitCode !== null ? ` (exit ${result.exitCode})` : ""}. The details below say why.`, failed: true };
   }

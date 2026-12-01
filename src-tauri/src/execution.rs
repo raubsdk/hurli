@@ -83,6 +83,7 @@ pub async fn run_hurl(
     root: Option<String>,
     environment: Option<String>,
     to_entry: Option<usize>,
+    from_entry: Option<usize>,
 ) -> Result<RunResult, String> {
     if source.len() > 2 * 1024 * 1024 {
         return Err("The source exceeds the 2 MB editor limit.".into());
@@ -130,9 +131,28 @@ pub async fn run_hurl(
     }
     let _lease = Lease { active: Arc::clone(&runner.active), id: id.clone() };
     let environment = environment.as_ref().map(|(root, id)| (root.as_path(), id.as_str()));
-    let (result, folder) = run_snapshot(directory, &source, environment, to_entry, &mut cancel).await?;
+    let entries = to_entry.map(|to| (from_entry.unwrap_or(1), to));
+    let (result, folder) = run_snapshot(directory, &source, environment, entries, &mut cancel).await?;
     runner.runs.lock().map_err(|_| "Run state unavailable")?.insert(id, folder);
     Ok(result)
+}
+
+/// Deletes run and scratch folders a crash left in `directory` (normally they go when their run is released or the
+/// app exits). They can hold response bodies and environment secrets. Only folders untouched for `age` go, so another
+/// Hurli window's live runs stay. ponytail: one day; lower it if leftovers matter sooner.
+pub fn sweep_stale(directory: &Path, age: std::time::Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(directory) else { return 0 };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            (name.starts_with("hurli-run-") || name.starts_with("hurli-scratch-"))
+                && entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && entry.metadata().and_then(|metadata| metadata.modified()).is_ok_and(|modified| modified.elapsed().is_ok_and(|elapsed| elapsed >= age))
+        })
+        .filter(|entry| std::fs::remove_dir_all(entry.path()).is_ok())
+        .count()
 }
 
 /// Resolves a response body of a kept run.
@@ -209,12 +229,13 @@ pub async fn check_hurl(source: String) -> Result<Option<Diagnostic>, String> {
 }
 
 /// Execute a snapshot after the command has authorized its source directory, with an environment `(root, id)` if
-/// one is chosen. Returns the result, with secret values masked, and the report folder holding its response bodies.
+/// one is chosen, and only the entries `(from, to)` (1-based, inclusive) when given. Returns the result, with secret
+/// values masked, and the report folder holding its response bodies.
 pub async fn run_snapshot(
     directory: &Path,
     source: &str,
     environment: Option<(&Path, &str)>,
-    to_entry: Option<usize>,
+    entries: Option<(usize, usize)>,
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<(RunResult, tempfile::TempDir), String> {
     let temporary = tempfile::Builder::new()
@@ -267,10 +288,14 @@ pub async fn run_snapshot(
     if let Some(path) = prepared.as_ref().and_then(|prepared| prepared.secrets.as_ref()) {
         arguments.extend([OsStr::new("--secrets-file"), path.as_os_str()]);
     }
-    // "Run to here": entries 1..=N, so a flow can be checked up to one request.
-    let to_entry = to_entry.map(|entry| entry.to_string());
-    if let Some(entry) = &to_entry {
-        arguments.extend([OsStr::new("--to-entry"), OsStr::new(entry.as_str())]);
+    // "Run to here" is entries 1..=N, so a flow can be checked up to one request; "Run only this request" is N..=N.
+    // Hurl's report keeps each entry's own index either way.
+    let (from, to) = entries.map(|(from, to)| (from.to_string(), to.to_string())).unzip();
+    if let Some(from) = from.as_ref().filter(|from| from.as_str() != "1") {
+        arguments.extend([OsStr::new("--from-entry"), OsStr::new(from.as_str())]);
+    }
+    if let Some(to) = &to {
+        arguments.extend([OsStr::new("--to-entry"), OsStr::new(to.as_str())]);
     }
     let output = process::execute(
         "hurl",
@@ -401,6 +426,47 @@ pub mod tests {
         assert_eq!(std::fs::read(report::body_path(&folder.path().join("report"), body).unwrap()).unwrap(), b"ok");
         slow_server.join().unwrap();
         fast_server.join().unwrap();
+    }
+
+    /// Crash leftovers older than the age go; fresh ones and anything not Hurli's stay.
+    #[test]
+    pub fn sweeps_only_stale_run_folders() {
+        let directory = tempfile::tempdir().unwrap();
+        for name in ["hurli-run-old", "hurli-scratch-old", "hurli-run-new", "other-run-old"] {
+            std::fs::create_dir(directory.path().join(name)).unwrap();
+            std::fs::write(directory.path().join(name).join("secret"), "x").unwrap();
+        }
+        std::fs::write(directory.path().join("hurli-run-file"), "not a folder").unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(2 * 24 * 3600);
+        for name in ["hurli-run-old", "hurli-scratch-old", "other-run-old"] {
+            std::fs::File::open(directory.path().join(name)).unwrap().set_modified(old).unwrap();
+        }
+        assert_eq!(sweep_stale(directory.path(), Duration::from_secs(24 * 3600)), 2);
+        let mut left: Vec<_> = std::fs::read_dir(directory.path()).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["hurli-run-file", "hurli-run-new", "other-run-old"]);
+    }
+
+    /// "Run only this request": entry 2 of 3 alone, reported under its own index.
+    #[tokio::test]
+    pub async fn runs_one_entry_alone() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0; 4096];
+            let read = stream.read(&mut buffer).unwrap();
+            let request = String::from_utf8_lossy(&buffer[..read]).to_string();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            request
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let source = format!("GET http://{address}/first\n\nGET http://{address}/second\nHTTP 200\n\nGET http://{address}/third\n");
+        let (_sender, mut cancel) = watch::channel(false);
+        let (result, _folder) = run_snapshot(directory.path(), &source, None, Some((2, 2)), &mut cancel).await.unwrap();
+        assert!(result.success);
+        assert_eq!(result.entries.iter().map(|entry| entry.index).collect::<Vec<_>>(), [2]);
+        assert!(server.join().unwrap().starts_with("GET /second "));
     }
 
     /// The registry: cancel reaches only its run, a lease removes only its own entry, and exit cancels all.

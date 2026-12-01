@@ -7,6 +7,7 @@ import { readDir, readFile, watch, type UnwatchFn } from "@tauri-apps/plugin-fs"
 import { DocumentController } from "../Editor/DocumentController";
 import type { HurlParser } from "../Editor/HurlParser";
 import { environmentFileKind, isEditableName } from "../Environments/names";
+import { startTiming } from "../Workbench/timing";
 
 /** Folders first, then names in natural order ("2" before "10"); the tree's order everywhere. */
 const byFolderThenName = (a: Entry, b: Entry) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name, undefined, { numeric: true });
@@ -46,6 +47,10 @@ interface State {
 }
 
 const recentKey = "hurli.recentFolders";
+/** The open folder and its saved files' tabs, reopened at the next start (see start). Unsaved edits aren't kept: a
+ *  normal quit asks about them first; after a crash they are lost. */
+const sessionKey = "hurli.session";
+interface Session { root: string; files: string[]; active: string | null }
 const missingRoot = "This folder was moved, deleted, or can no longer be read. Open files keep their edits; open the folder again to continue.";
 
 /** A thrown value as text; Tauri commands reject with plain strings. */
@@ -90,6 +95,7 @@ export class Collections {
     this.ensureTab();
     window.addEventListener("beforeunload", this.beforeUnload);
     if (!isTauri()) return;
+    this.restoreSession();
     void getCurrentWindow().onCloseRequested(async (event) => {
       if (!this.hasUnsavedChanges()) return;
       event.preventDefault();
@@ -116,7 +122,36 @@ export class Collections {
     });
   }
 
+  /** Reopens the last session's folder and tabs, then keeps the session saved as tabs change. A folder that's gone is
+   *  dropped (openFolder says so in recents); files that are gone are skipped. */
+  protected restoreSession(): void {
+    let session: Session | null = null;
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(sessionKey) ?? "null");
+      if (saved && typeof saved === "object" && typeof (saved as Session).root === "string" && Array.isArray((saved as Session).files)) session = saved as Session;
+    } catch {
+      // Nothing saved, or storage unavailable: start empty.
+    }
+    const save = () => {
+      this.unsaveSession?.();
+      let last = "";
+      this.unsaveSession = this.state.subscribe(({ root, tabs, document }) => {
+        if (!root) return;
+        const next = JSON.stringify({ root, files: tabs.filter((tab) => !tab.untitled).map((tab) => tab.path), active: document && !document.untitled ? document.path : null } satisfies Session);
+        if (next === last) return;
+        last = next;
+        try { localStorage.setItem(sessionKey, next); } catch { /* storage unavailable: nothing to reopen next time */ }
+      });
+    };
+    if (!session) return save();
+    void this.openFolder(session.root, session).catch(() => { try { localStorage.removeItem(sessionKey); } catch { /* ignore */ } }).finally(save);
+  }
+
+  protected unsaveSession: (() => void) | null = null;
+
   public stop(): void {
+    this.unsaveSession?.();
+    this.unsaveSession = null;
     this.disposed = true;
     this.unlistenClose?.();
     this.unlistenClose = null;
@@ -167,6 +202,7 @@ export class Collections {
   }
 
   public activate(document: DocumentController): void {
+    if (document !== this.state.get().document) startTiming("Open file");
     this.fileRequest++;
     this.state.update((state) => ({ ...state, document, loadingFile: null, documentError: null }));
   }
@@ -224,7 +260,8 @@ export class Collections {
    * Opens `path` (a recent folder), or asks for one. Open tabs close; unsaved edits prompt first.
    * Rejects with a sentence for the caller to show as an error toast. A missing recent folder is removed from Recent first.
    */
-  public async openFolder(path?: string): Promise<void> {
+  /** Opens a folder: the given one, or one the user picks. `restore` reopens those tabs (see restoreSession). */
+  public async openFolder(path?: string, restore?: { files: string[]; active: string | null }): Promise<void> {
     if (this.state.get().opening) return;
     if (!isTauri()) throw new Error("Open Hurli’s desktop app to choose a folder.");
 
@@ -266,7 +303,16 @@ export class Collections {
       });
       void this.watchRoot(selected);
       const files = entries.filter(isHurl);
-      if (files.length === 1 && !same) await this.openFile(files[0]);
+      if (restore) {
+        // One at a time: a later openFile supersedes one still loading.
+        const known = new Map(Object.values(directories).flat().map((entry) => [entry.path, entry]));
+        for (const file of restore.files) {
+          const entry = known.get(file);
+          if (entry) await this.openFile(entry);
+        }
+        const active = restore.active ? this.find(restore.active) : null;
+        if (active) this.activate(active);
+      } else if (files.length === 1 && !same) await this.openFile(files[0]);
       this.ensureTab();
     } catch (error) {
       const text = reason(error).toLowerCase();
@@ -338,6 +384,7 @@ export class Collections {
 
   public async openFile(entry: Entry): Promise<void> {
     if (entry.isDirectory) return;
+    startTiming("Open file");
     const existing = this.find(entry.path);
     if (existing) return this.activate(existing);
     const request = ++this.fileRequest;

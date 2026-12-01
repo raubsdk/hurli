@@ -1,5 +1,6 @@
 import { Signal } from "@artisansdk/architect";
 import { EditorView } from "@codemirror/view";
+import { startTiming } from "../Workbench/timing";
 
 export const fontSizes = [12, 13, 14, 15, 16] as const;
 export type FontSize = (typeof fontSizes)[number];
@@ -48,6 +49,7 @@ export class EditorSettings {
   }
 
   public set(change: Partial<EditorPreferences>): void {
+    if (change.mode && change.mode !== this.state.get().mode) startTiming("Raw ↔ Visual");
     const { notice: _, ...preferences } = { ...this.state.get(), ...change };
     let notice: string | null = null;
     try {

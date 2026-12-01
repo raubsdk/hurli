@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronRight, Code2, Eye, EyeOff, LoaderCircle, Play, Trash2 } from "lucide-react";
+import { ArrowDownToLine, ChevronRight, Code2, Eye, EyeOff, LoaderCircle, Play, Trash2 } from "lucide-react";
 import { useWorkbench } from "@artisansdk/workbench/react";
 import { Button as AriaButton, Tab, TabList, TabPanel, Tabs, type Key } from "react-aria-components";
 import { Collapsible, CollapsibleContent } from "../../../components/ui/collapsible";
@@ -64,7 +64,7 @@ function LastRun({ run, index, onShowResponse }: { run: EntryRun | "not-run"; in
 }
 
 /** One request of the file: a collapsible card with its method, URL, query params and headers. */
-export function EntryCard({ document, entry, problem, onEditInRaw, isNew = false, onDraftMethod, onDraftUrl, run = null, running = false, inRun = false, onRunToHere, onShowResponse, view }: {
+export function EntryCard({ document, entry, problem, onEditInRaw, isNew = false, onDraftMethod, onDraftUrl, run = null, running = false, inRun = false, onRunToHere, onRunOnly, onShowResponse, view }: {
   document: DocumentController;
   entry: EntryProjection;
   /** This request in the last run, "not-run" when the run stopped before it, null with no run (or while one runs). */
@@ -74,7 +74,10 @@ export function EntryCard({ document, entry, problem, onEditInRaw, isNew = false
   /** The run in progress includes this request. */
   inRun?: boolean;
   /** Runs the file's requests up to and including this one. */
+  /** Requests 1 to this one. */
   onRunToHere?: () => void;
+  /** This request alone; its {{captures}} from earlier requests aren't set. */
+  onRunOnly?: () => void;
   onShowResponse?: () => void;
   /** A hurlfmt message for a line in this request. */
   problem: string | null;
@@ -106,10 +109,15 @@ export function EntryCard({ document, entry, problem, onEditInRaw, isNew = false
             {inRun ? <LoaderCircle size={14} aria-label="Running" className="ml-auto shrink-0 text-muted motion-safe:animate-spin" />
               : run && run !== "not-run" && <span className="entry-run ml-auto shrink-0 text-xs" data-ok={run.ok || undefined}>{run.status ?? "!"}</span>}
           </AriaButton>
-          <button type="button" className="collection-action" aria-label={`Run requests 1 to ${entry.index + 1}`} data-tooltip={entry.index ? `Run to here (requests 1–${entry.index + 1})` : "Run this request"}
-            disabled={running || entry.draft || !onRunToHere} onClick={onRunToHere}>
+          {/* The first request alone is also "to here", so it gets just the one button. */}
+          <button type="button" className="collection-action" aria-label={`Run only request ${entry.index + 1}`} data-tooltip={entry.index ? "Run only this request" : "Run this request"}
+            disabled={running || entry.draft || !onRunOnly} onClick={onRunOnly}>
             <Play size={14} aria-hidden="true" />
           </button>
+          {entry.index > 0 && <button type="button" className="collection-action" aria-label={`Run requests 1 to ${entry.index + 1}`} data-tooltip={`Run to here (requests 1–${entry.index + 1})`}
+            disabled={running || entry.draft || !onRunToHere} onClick={onRunToHere}>
+            <ArrowDownToLine size={14} aria-hidden="true" />
+          </button>}
           <button type="button" className="collection-action" aria-label={`Edit request ${entry.index + 1} in Raw`} data-tooltip="Edit in Raw"
             onClick={() => onEditInRaw(entry.range.from, entry.range.to)}>
             <Code2 size={14} aria-hidden="true" />

@@ -18,6 +18,7 @@ import { IMAGE_LIMIT, VIEW_LIMIT, formatBytes, useBody, useImage } from "./useBo
 import { ImagePreview } from "./ImagePreview";
 import { Outcome } from "./Outcome";
 import { Timing } from "./Timing";
+import { endTiming } from "../Workbench/timing";
 
 /** Pretty-printing runs in the page; past this size it would stall the UI, so Raw is shown instead. */
 const PRETTY_LIMIT = 8 * 1024 * 1024;
@@ -56,7 +57,13 @@ export function ResponsePane({ document, minimized = false, onToggleMinimized }:
   }
   useEffect(() => {
     if (!expanded) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") toggle(false); };
+    // Escape restores the pane only when nothing nearer took it: a dialog or popover over it, the viewer's search
+    // panel, or a field's own menu (those mark the key handled, or have focus inside a dialog).
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.closest('dialog, [role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"]')) return;
+      toggle(false);
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [expanded]);
@@ -73,6 +80,7 @@ export function ResponsePane({ document, minimized = false, onToggleMinimized }:
   }, [focus?.seq]); // eslint-disable-line react-hooks/exhaustive-deps -- runs once per request
   const response = call?.response;
   const body = useBody(record?.id, response);
+  useEffect(() => { if (body.done) endTiming("Response shown"); }, [body.done, record?.id]);
   const contentType = [...(response?.headers ?? [])].reverse().find((header) => header.name.toLowerCase() === "content-type")?.value ?? "";
   const renderer = ResponseRenderer.for(contentType);
   const image = useImage(record?.id, response, contentType, body.binary);

@@ -43,6 +43,8 @@ pub fn classify(formatter: bool, code: Option<i32>, diagnostics: &str) -> Option
     let kind = match (formatter, code) {
         (true, _) | (false, Some(2)) => "syntax",
         (false, Some(4)) => "assertion",
+        // "error: Undefined variable … you must set the variable name": no environment or capture gives it a value.
+        (false, Some(3)) if diagnostics.lines().any(|text| text.trim_start().starts_with("error: Undefined variable")) => "variable",
         (false, Some(3)) => match curl {
             Some(28) => "timeout",
             Some(5 | 6) => "dns",
@@ -221,6 +223,8 @@ pub mod tests {
 
     #[test]
     pub fn classifies_failures_from_exit_codes_and_curl_codes() {
+        let undefined = "error: Undefined variable\n  --> -:1:26\n   |\n 1 | GET http://a/{{nope}}\n   |                          ^^^^ you must set the variable nope\n";
+        assert_eq!(classify(false, Some(3), undefined).map(|failure| (failure.kind, failure.line)), Some(("variable", Some(1))));
         // Diagnostics as Hurl 8.1.0 prints them, written inline.
         let curl = |line: usize, code: u32, message: &str| format!("error: HTTP connection\n  --> -:{line}:5\n   |\n {line} | GET http://127.0.0.1/\n   |     ^^^^ ({code}) {message}\n   |\n");
         assert_eq!(classify(false, Some(0), ""), None);
@@ -231,7 +235,7 @@ pub mod tests {
         assert_eq!(classify(false, Some(3), &curl(1, 28, "Operation timed out after 1 milliseconds with 0 bytes received")).unwrap().kind, "timeout");
         assert_eq!(classify(false, Some(3), &curl(1, 35, "LibreSSL/3.3.6: error:1404B42E:SSL routines:ST_CONNECT:tlsv1 alert protocol version")).unwrap().kind, "tls");
         assert_eq!(classify(false, Some(3), &curl(1, 6, "Could not resolve host: example.invalid")).unwrap().kind, "dns");
-        assert_eq!(classify(false, Some(3), "error: Undefined variable\n  --> -:1:10\n").unwrap().kind, "runtime");
+        assert_eq!(classify(false, Some(3), "error: File read access\n  --> -:1:10\n").unwrap().kind, "runtime");
         assert_eq!(classify(false, Some(1), "error: unexpected argument").unwrap().kind, "engine");
     }
 

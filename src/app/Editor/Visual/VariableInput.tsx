@@ -87,6 +87,7 @@ export function VariableInput({ value, onValueChange, inputRef, onKeyDown, onBlu
             }
             if (event.key === "Escape") {
               event.stopPropagation();
+              event.preventDefault(); // handled: an expanded response pane stays open (ResponsePane)
               return setMenu(null);
             }
             if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") setMenu(null);

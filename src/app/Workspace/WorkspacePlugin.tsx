@@ -1,8 +1,10 @@
 import { Plugin, type Workbench } from "@artisansdk/workbench";
 import { isTauri } from "@tauri-apps/api/core";
 import { Menu } from "@tauri-apps/api/menu";
-import { FolderOpen, Settings2 } from "lucide-react";
+import { Code2, FilePlus2, FileSearch, FlaskConical, FolderOpen, Monitor, Moon, Play, Save, Search, Settings2, Sun, TextWrap, X } from "lucide-react";
 import { CommandPalette } from "../Workbench/CommandPalette";
+import { FilePicker } from "../Workbench/FilePicker";
+import { timings } from "../Workbench/timing";
 import { RequestWorkspace } from "./Workspace";
 import { Tree } from "../Collections/Components/Tree";
 import { HeaderActions } from "../Collections/Components/HeaderActions";
@@ -15,7 +17,9 @@ import { Execution } from "../Execution/Execution";
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** Cmd (macOS) or Ctrl (elsewhere) + key, mapped to the command it runs. */
-const shortcuts: Record<string, string> = { n: "request.new", o: "file.open", s: "file.save", w: "tab.close", f: "editor.find", enter: "request.send" };
+// The one owner of each Cmd/Ctrl shortcut: caught before CodeMirror or the webview (see boot), so they work in every
+// field, the raw editor included. Workbench's own hotkeys skip editable targets, so none are registered there.
+const shortcuts: Record<string, string> = { n: "request.new", o: "file.open", p: "file.quickOpen", s: "file.save", w: "tab.close", f: "editor.find", enter: "request.send", k: "commands", ",": "settings" };
 
 export class WorkspacePlugin extends Plugin {
   public readonly id = "hurli.workspace";
@@ -50,28 +54,26 @@ export class WorkspacePlugin extends Plugin {
       activates: { screen: "settings" },
     });
     workbench.modal({ id: "commands", label: "Commands", component: CommandPalette });
-    workbench.hotkey({
-      id: "commands",
-      label: "Show commands",
-      keys: "$mod+k",
-      run: () => workbench.openModal("commands"),
+    workbench.modal({ id: "files", label: "Open file by name", component: FilePicker });
+    workbench.command({ id: "commands", label: "Show commands", run: () => workbench.openModal("commands") });
+    // A measuring aid for the S6.4 budgets, for development builds only.
+    if (import.meta.env.DEV) workbench.command({
+      id: "timings",
+      icon: <FlaskConical size={16} />,
+      label: "Show timings",
+      keywords: ["performance", "speed", "measure"],
+      run: () => workbench.toast(timings.size ? [...timings].map(([label, ms]) => `${label}: ${Math.round(ms)} ms`).join(" · ") : "No timings yet. Open a file, switch Raw and Visual, or run a request first.", { duration: 10000 }),
     });
-    workbench.hotkey({
-      id: "settings",
-      label: "Open settings",
-      keys: "$mod+,",
-      run: () => {
-        if (!workbench.activeModalId) workbench.activate("settings");
-      },
-    });
+    workbench.command({ id: "file.quickOpen", icon: <FileSearch size={16} />, label: "Open file by name…", keywords: ["go to", "find file", "search", "quick open"], run: () => workbench.openModal("files") });
     const active = () => this.collections.state.get().document;
-    workbench.command({ id: "request.new", label: "New request", keywords: ["untitled", "tab", "file"], run: () => { workbench.activate("requests"); this.collections.newRequest(); } });
-    workbench.command({ id: "file.open", label: "Open folder…", keywords: ["collection", "directory"], run: () => void this.collections.openFolder().catch((error) => workbench.toast(error instanceof Error ? error.message : String(error), { variant: "negative" })) });
-    workbench.command({ id: "file.save", label: "Save file", run: () => { const document = active(); if (document) void this.collections.save(document); } });
-    workbench.command({ id: "tab.close", label: "Close tab", keywords: ["file"], run: () => { const document = active(); if (document) void this.collections.close(document); } });
-    workbench.command({ id: "request.send", label: "Send request", keywords: ["run", "execute"], run: () => { const document = active(); if (document) void this.execution.send(document); } });
+    workbench.command({ id: "request.new", icon: <FilePlus2 size={16} />, label: "New request", keywords: ["untitled", "tab", "file"], run: () => { workbench.activate("requests"); this.collections.newRequest(); } });
+    workbench.command({ id: "file.open", icon: <FolderOpen size={16} />, label: "Open folder…", keywords: ["collection", "directory"], run: () => void this.collections.openFolder().catch((error) => workbench.toast(error instanceof Error ? error.message : String(error), { variant: "negative" })) });
+    workbench.command({ id: "file.save", icon: <Save size={16} />, label: "Save file", run: () => { const document = active(); if (document) void this.collections.save(document); } });
+    workbench.command({ id: "tab.close", icon: <X size={16} />, label: "Close tab", keywords: ["file"], run: () => { const document = active(); if (document) void this.collections.close(document); } });
+    workbench.command({ id: "request.send", icon: <Play size={16} />, label: "Send request", keywords: ["run", "execute"], run: () => { const document = active(); if (document) void this.execution.send(document); } });
     workbench.command({
       id: "editor.find",
+      icon: <Search size={16} />,
       label: "Find in file",
       keywords: ["search"],
       run: () => {
@@ -85,24 +87,28 @@ export class WorkspacePlugin extends Plugin {
     });
     workbench.command({
       id: "requests",
+      icon: <FolderOpen size={16} />,
       label: "Show requests",
       keywords: ["collections", "workspace"],
       run: () => workbench.activate("requests"),
     });
     workbench.command({
       id: "settings",
+      icon: <Settings2 size={16} />,
       label: "Open settings",
       keywords: ["preferences", "appearance"],
       run: () => workbench.activate("settings"),
     });
     workbench.command({
       id: "editor.mode",
+      icon: <Code2 size={16} />,
       label: "Switch between Visual and Raw editor",
       keywords: ["visual", "raw", "form", "source", "pretty"],
       run: () => this.editor.set({ mode: this.editor.state.get().mode === "visual" ? "raw" : "visual" }),
     });
     workbench.command({
       id: "editor.wrap",
+      icon: <TextWrap size={16} />,
       label: "Toggle line wrapping in requests",
       keywords: ["wrap", "editor", "lines"],
       run: () => this.editor.set({ wrap: !this.editor.state.get().wrap }),
@@ -111,6 +117,7 @@ export class WorkspacePlugin extends Plugin {
       workbench.command({
         id: `appearance.${theme}`,
         label: theme === "system" ? "Use system appearance" : `Use ${theme} appearance`,
+        icon: theme === "system" ? <Monitor size={16} /> : theme === "light" ? <Sun size={16} /> : <Moon size={16} />,
         keywords: ["theme", "color"],
         run: () => this.appearance.setTheme(theme),
       });
@@ -147,6 +154,7 @@ export class WorkspacePlugin extends Plugin {
         { text: "File", items: [
           { text: "New Request", accelerator: "Cmd+N", action: run("request.new") },
           { text: "Open Folder…", accelerator: "Cmd+O", action: run("file.open") },
+          { text: "Open File by Name…", accelerator: "Cmd+P", action: run("file.quickOpen") },
           { text: "Save", accelerator: "Cmd+S", action: run("file.save") },
           { item: "Separator" },
           { text: "Close Tab", accelerator: "Cmd+W", action: run("tab.close") },
@@ -157,7 +165,7 @@ export class WorkspacePlugin extends Plugin {
           { text: "Find…", accelerator: "Cmd+F", action: run("editor.find") },
         ] },
         { text: "Request", items: [{ text: "Send", accelerator: "Cmd+Enter", action: run("request.send") }] },
-        { text: "View", items: [{ text: "Commands…", accelerator: "Cmd+K", action: () => workbench.openModal("commands") }, { item: "Separator" }, { item: "Fullscreen" }] },
+        { text: "View", items: [{ text: "Commands…", accelerator: "Cmd+K", action: run("commands") }, { text: "Settings…", accelerator: "Cmd+,", action: run("settings") }, { item: "Separator" }, { item: "Fullscreen" }] },
         { text: "Window", items: [{ item: "Minimize" }, { item: "Maximize" }, { item: "Separator" }, { item: "BringAllToFront" }] },
       ],
     });

@@ -6,8 +6,9 @@ import { Plus } from "lucide-react";
 import type { DocumentController } from "../DocumentController";
 import type { EntryProjection } from "../projection";
 import { EntryCard, type CardView } from "./EntryCard";
-import { Execution } from "../../Execution/Execution";
+import { Execution, type Entries } from "../../Execution/Execution";
 import { runsByEntry } from "./runs";
+import { endTiming } from "../../Workbench/timing";
 import { VariablesContext } from "./VariableInput";
 import { variablesFor } from "../variables";
 
@@ -75,7 +76,11 @@ export function VisualRequestEditor({ document, onEditInRaw }: { document: Docum
   }, [added, projection, virtualizer]);
   useEffect(() => {
     let live = true;
-    void document.parser?.project(document.state.doc.toString()).then((entries) => { if (live) setProjection({ version, entries }); });
+    void document.parser?.project(document.state.doc.toString()).then((entries) => {
+      if (!live) return;
+      setProjection({ version, entries });
+      endTiming("Open file", "Raw ↔ Visual");
+    });
     return () => { live = false; };
   }, [document, version]);
 
@@ -115,12 +120,15 @@ export function VisualRequestEditor({ document, onEditInRaw }: { document: Docum
         onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) focused.current = null; }}>
         {virtualizer.getVirtualItems().map(({ index, start }) => {
           const entry = entries[index];
+          const n = entry.index + 1;
+          // A run of only some requests ("Run to here", "Run only this request") says nothing about the others.
+          const covered = (range: Entries | null) => !range || (n >= range.from && n <= range.to);
           return (
             <div key={index} data-index={index} ref={virtualizer.measureElement} className="visual-card-slot" style={{ transform: `translateY(${start - virtualizer.options.scrollMargin}px)` }}>
               <VariablesContext.Provider value={() => variablesFor(projection.entries ?? [], entry.index, document.environmentVariables())}>
-                <EntryCard view={viewOf(entry.index)} document={document} entry={entry} run={runs ? runs.get(entry.index) ?? "not-run" : null} running={running}
-                  inRun={!!active && (active.toEntry === null || entry.index < active.toEntry)}
-                  onRunToHere={() => void execution.send(document, entry.index + 1)} onShowResponse={() => execution.showEntry(document.path, entry.index + 1)} problem={owner === entry.index ? problem!.message.split("\n")[0].replace(/^error:\s*/, "") : null} onEditInRaw={onEditInRaw} isNew={added === entry.index}
+                <EntryCard view={viewOf(entry.index)} document={document} entry={entry} run={runs && covered(record!.entries) ? runs.get(entry.index) ?? "not-run" : null} running={running}
+                  inRun={!!active && covered(active.entries)}
+                  onRunToHere={() => void execution.send(document, { from: 1, to: n })} onRunOnly={() => void execution.send(document, { from: n, to: n })} onShowResponse={() => execution.showEntry(document.path, entry.index + 1)} problem={owner === entry.index ? problem!.message.split("\n")[0].replace(/^error:\s*/, "") : null} onEditInRaw={onEditInRaw} isNew={added === entry.index}
                   onDraftMethod={setDraftMethod} onDraftUrl={draftUrl} />
               </VariablesContext.Provider>
             </div>

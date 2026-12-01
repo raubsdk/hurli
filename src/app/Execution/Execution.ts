@@ -1,6 +1,7 @@
 import { Signal } from "@artisansdk/architect";
 import { invoke } from "@tauri-apps/api/core";
 import { DocumentController } from "../Editor/DocumentController";
+import { startTiming } from "../Workbench/timing";
 
 export interface HurlResponse {
   status: number;
@@ -22,7 +23,7 @@ export interface Timings {
   total: number;
 }
 
-export type FailureKind = "syntax" | "assertion" | "timeout" | "tls" | "connection" | "dns" | "runtime" | "engine";
+export type FailureKind = "syntax" | "assertion" | "timeout" | "tls" | "connection" | "dns" | "variable" | "runtime" | "engine";
 
 export interface RunResult {
   success: boolean;
@@ -44,14 +45,17 @@ export interface RunResult {
 /** Ways a run ends before Hurl reports, named by Rust's error prefix. */
 export type StopKind = "cancelled" | "limit" | "launch";
 
+/** A run's requests, 1-based and inclusive. */
+export interface Entries { from: number; to: number }
+
 export interface ExecutionState {
-  /** Runs in progress, by file path (a file has at most one); `toEntry` (1-based) when it stops at that request
-   *  ("Run to here"). Different files run at once. */
-  running: Record<string, { id: string; toEntry: number | null }>;
+  /** Runs in progress, by file path (a file has at most one); `entries` (1-based, inclusive) when only those requests
+   *  run: 1 to N for "Run to here", N to N for "Run only this request". Different files run at once. */
+  running: Record<string, { id: string; entries: Entries | null }>;
   /** A request card's "View response": the response pane shows that entry (1-based). `seq` repeats a request. */
   focus: { path: string; entry: number; seq: number } | null;
   /** The latest run of each open file. `id` names the run's kept bodies in Rust. */
-  results: Record<string, { id: string; version: number; result: RunResult | null; error: string | null; stop: StopKind | null }>;
+  results: Record<string, { id: string; version: number; entries: Entries | null; result: RunResult | null; error: string | null; stop: StopKind | null }>;
 }
 
 export class Execution {
@@ -65,23 +69,23 @@ export class Execution {
     this.state.update((state) => ({ ...state, focus: { path, entry, seq: (state.focus?.seq ?? 0) + 1 } }));
   }
 
-  /** Runs the file, or with `toEntry` (1-based) only its requests up to that one ("Run to here"). A file already
-   *  running is left alone: Send doesn't queue or restart it. */
-  public async send(document: DocumentController, toEntry?: number): Promise<void> {
+  /** Runs the file, or only `entries` of it ("Run to here", "Run only this request"). A file already running is left
+   *  alone: Send doesn't queue or restart it. */
+  public async send(document: DocumentController, entries: Entries | null = null): Promise<void> {
     if (document.moving || document.kind !== "hurl" || this.state.get().running[document.path]) return;
     const id = crypto.randomUUID();
     const version = document.changes.get().version;
     const source = document.snapshot();
     this.release(this.state.get().results[document.path]?.id);
-    this.state.update((state) => ({ ...state, running: { ...state.running, [document.path]: { id, toEntry: toEntry ?? null } }, results: {
-      ...state.results, [document.path]: { id, version, result: null, error: null, stop: null },
+    this.state.update((state) => ({ ...state, running: { ...state.running, [document.path]: { id, entries } }, results: {
+      ...state.results, [document.path]: { id, version, entries, result: null, error: null, stop: null },
     } }));
     try {
       // An untitled request has no file: it runs in its collection root, or a scratch folder without one.
       const environment = this.environment() ?? { root: null, environment: null };
       const result = await invoke<RunResult>("run_hurl", document.untitled
-        ? { id, path: null, directory: document.directory, source, ...environment, toEntry: toEntry ?? null }
-        : { id, path: document.path, directory: null, source, ...environment, toEntry: toEntry ?? null });
+        ? { id, path: null, directory: document.directory, source, ...environment, toEntry: entries?.to ?? null, fromEntry: entries?.from ?? null }
+        : { id, path: document.path, directory: null, source, ...environment, toEntry: entries?.to ?? null, fromEntry: entries?.from ?? null });
       this.finish(id, version, result, null);
     } catch (error) {
       this.finish(id, version, null, error instanceof Error ? error.message : String(error));
@@ -150,10 +154,12 @@ export class Execution {
     // "CANCELLED: Run cancelled." → kind and sentence. Other errors (authorization, report reading) have no prefix.
     const prefix = error ? /^(CANCELLED|LIMIT|LAUNCH): ([\s\S]*)$/.exec(error) : null;
     const stop = prefix ? prefix[1].toLowerCase() as StopKind : null;
+    if (result) startTiming("Response shown");
     this.state.update((state) => {
       const running = { ...state.running };
+      const entries = running[path]?.entries ?? null;
       delete running[path];
-      return { ...state, running, results: { ...state.results, [path]: { id, version, result, error: prefix ? prefix[2] : error, stop } } };
+      return { ...state, running, results: { ...state.results, [path]: { id, version, entries, result, error: prefix ? prefix[2] : error, stop } } };
     });
   }
 }
