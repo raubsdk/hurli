@@ -2,7 +2,9 @@ import { describe, expect, mock, test } from "bun:test";
 import { undo, redo } from "@codemirror/commands";
 import { HurlParser } from "../src/app/Editor/HurlParser";
 import { completeTemplate, variablesFor } from "../src/app/Editor/variables";
-import { composedUrl, hurlFilename, unfinishedTemplate, type Intent } from "../src/app/Editor/patches";
+import { composedUrl, hurlFilename, unfinishedTemplate, type AssertEdit, type Intent } from "../src/app/Editor/patches";
+import { assertText, FILTERS, PREDICATES, QUERIES } from "../src/app/Editor/asserts";
+import { authOf, hasLiteralCredentials, type AuthType } from "../src/app/Editor/auth";
 
 mock.module("@tauri-apps/api/core", () => ({ invoke: async () => {} }));
 mock.module("@tauri-apps/plugin-fs", () => ({ readFile: async () => new Uint8Array() }));
@@ -428,5 +430,302 @@ describe("multipart bodies", () => {
     const { after } = await edit("POST http://a\n[Query]\nq: 1\n\nGET http://b\n", add);
     expect(after).toBe("POST http://a\n[Query]\nq: 1\n[Multipart]\nup: file,dir/my\\ \\#1.txt;\n\nGET http://b\n");
     expect((await edit(after, { kind: "bodyType", entry: 0, type: "none" })).after).toBe("POST http://a\n[Query]\nq: 1\n\nGET http://b\n");
+  });
+});
+
+describe("asserts", () => {
+  const at = (row: number, edit: AssertEdit): Intent => ({ kind: "assert", entry: 0, row, edit });
+  const base = "GET http://a\nHTTP 200\n[Asserts]\n";
+
+  test("projects query, filters, not, predicate and value; disabled lines read through their own parse", async () => {
+    const source = `${base}status == 200\nheader "X-A\\"b" not contains "y"  # note\njsonpath "$.items" count > 2\ncookie "s[Max-Age]" == 10\ncertificate "Subject" == {{ subject }}\nbody split "," nth 1 matches /a\\/b/\nsha256 == hex,00ff;\nbody exists\n#~ jsonpath "$.off" == null\n#~ not an assertion\n`;
+    const [entry] = (await parser.project(source))!;
+    expect(entry.editable).toBe(true);
+    expect(entry.status?.text).toBe("200");
+    const summary = entry.asserts.map(({ enabled, parts }) => parts && [
+      enabled, parts.query.name, ...parts.query.args.map((a) => a.text), parts.filters.map((f) => [f.name, ...f.args.map((a) => a.text)].join(" ")).join("|"),
+      !!parts.not, parts.predicate.name, parts.predicate.value?.kind ?? "-", parts.predicate.value?.content.text ?? "-",
+    ]);
+    expect(summary).toEqual([
+      [true, "status", "", false, "==", "number", "200"],
+      [true, "header", 'X-A\\"b', "", true, "contains", "string", "y"],
+      [true, "jsonpath", "$.items", "count", false, ">", "number", "2"],
+      [true, "cookie", "s[Max-Age]", "", false, "==", "number", "10"],
+      [true, "certificate", "Subject", "", false, "==", "variable", "subject"],
+      [true, "body", "split ,|nth 1", false, "matches", "regex", "a\\/b"],
+      [true, "sha256", "", false, "==", "hex", "00ff"],
+      [true, "body", "", false, "exists", "-", "-"],
+      [false, "jsonpath", "$.off", "", false, "==", "null", "null"],
+      null,
+    ]);
+    const off = entry.asserts[8];
+    expect(source.slice(off.parts!.query.args[0].from, off.parts!.query.args[0].to)).toBe("$.off");
+    expect(entry.asserts[9].text).toBe("not an assertion");
+  });
+
+  test("every catalogue query, filter, predicate and value kind parses", async () => {
+    const lines: string[] = [];
+    for (const query of Object.keys(QUERIES)) lines.push(assertText({ query, queryArgs: [], filters: [], not: false, predicate: "exists", valueKind: "string", value: "" }));
+    for (const name of Object.keys(FILTERS)) lines.push(assertText({ query: "body", queryArgs: [], filters: [{ name, args: [] }], not: true, predicate: "exists", valueKind: "string", value: "" }));
+    for (const [predicate, kinds] of Object.entries(PREDICATES)) {
+      for (const valueKind of kinds.length ? kinds : ["string" as const]) lines.push(assertText({ query: "body", queryArgs: [], filters: [], not: false, predicate, valueKind, value: "" }));
+    }
+    for (const line of lines) {
+      const [entry] = (await parser.project(`${base}${line}\n`))!;
+      expect([line, entry.editable && !!entry.asserts[0]?.parts]).toEqual([line, true]);
+    }
+  });
+
+  test("each part edit changes only its own text", async () => {
+    const source = `${base}header "X" contains "y"  # note\n`;
+    const cases: [AssertEdit, string][] = [
+      [{ part: "query", name: "jsonpath" }, 'jsonpath "" contains "y"  # note'],
+      [{ part: "queryArg", index: 0, value: 'Content-"Type' }, 'header "Content-\\"Type" contains "y"  # note'],
+      [{ part: "addFilter", name: "replace" }, 'header "X" replace "" "" contains "y"  # note'],
+      [{ part: "not" }, 'header "X" not contains "y"  # note'],
+      [{ part: "predicate", name: "==" }, 'header "X" == "y"  # note'],
+      [{ part: "predicate", name: "exists" }, 'header "X" exists  # note'],
+      [{ part: "valueKind", kind: "hex" }, 'header "X" contains hex,;  # note'],
+      [{ part: "value", value: "a {{v}} \\n b" }, 'header "X" contains "a {{v}} \\n b"  # note'],
+    ];
+    for (const [change, line] of cases) expect((await edit(source, at(0, change))).after).toBe(`${base}${line}\n`);
+    const chained = `${base}body split "," nth 1 not == "b"\n`;
+    expect((await edit(chained, at(0, { part: "removeFilter", filter: 0 }))).after).toBe(`${base}body nth 1 not == "b"\n`);
+    expect((await edit(chained, at(0, { part: "filter", filter: 1, name: "count" }))).after).toBe(`${base}body split "," count not == "b"\n`);
+    expect((await edit(chained, at(0, { part: "filterArg", filter: 1, index: 0, value: "2" }))).after).toBe(`${base}body split "," nth 2 not == "b"\n`);
+    expect((await edit(chained, at(0, { part: "not" }))).after).toBe(`${base}body split "," nth 1 == "b"\n`);
+    // A predicate that doesn't take the value's kind converts it; a value appears when one is needed.
+    expect((await edit(`${base}body matches /a.b/\n`, at(0, { part: "predicate", name: "==" }))).after).toBe(`${base}body == "a.b"\n`);
+    expect((await edit(`${base}body exists\n`, at(0, { part: "predicate", name: ">" }))).after).toBe(`${base}body > 0\n`);
+    expect((await edit(`${base}body == "12"\n`, at(0, { part: "valueKind", kind: "number" }))).after).toBe(`${base}body == 12\n`);
+    expect((await edit(`${base}body matches /a/\n`, at(0, { part: "value", value: "x/y" }))).after).toBe(`${base}body matches /x\\/y/\n`);
+  });
+
+  test("an edit that would break the line is refused", async () => {
+    const source = `${base}jsonpath "$.a" == 1\n`;
+    const document = open(source);
+    expect(await document.applyVisual(at(0, { part: "value", value: "1x" }))).toBe("refused");
+    expect(await document.applyVisual(at(0, { part: "queryArg", index: 0, value: "trailing \\" }))).toBe("refused");
+    expect(document.snapshot()).toBe(source);
+  });
+
+  test("a new assertion goes after the last, after [Captures] in a new [Asserts], or after HTTP * with no response", async () => {
+    const add = (text: string): Intent => ({ kind: "addAssert", entry: 0, text });
+    expect((await edit(`${base}status == 200\n\nGET http://b\n`, add("body exists"))).after).toBe(`${base}status == 200\nbody exists\n\nGET http://b\n`);
+    expect((await edit("GET http://a\nHTTP 200\nX: 1\n[Captures]\nt: body\n\nGET http://b\n", add("body exists"))).after)
+      .toBe("GET http://a\nHTTP 200\nX: 1\n[Captures]\nt: body\n[Asserts]\nbody exists\n\nGET http://b\n");
+    expect((await edit("GET http://a\nHTTP 201", add("body exists"))).after).toBe("GET http://a\nHTTP 201\n[Asserts]\nbody exists\n");
+    expect((await edit("GET http://a\r\n", add("body exists"))).after).toBe("GET http://a\r\nHTTP *\r\n[Asserts]\r\nbody exists\r\n");
+  });
+
+  test("status edits in place, or adds an HTTP line; anything but three digits or * is ignored", async () => {
+    const status = (value: string): Intent => ({ kind: "status", entry: 0, value });
+    expect((await edit("GET http://a\nHTTP/2 200\n", status("404"))).after).toBe("GET http://a\nHTTP/2 404\n");
+    expect((await edit("GET http://a\n\nGET http://b\n", status("*"))).after).toBe("GET http://a\nHTTP *\n\nGET http://b\n");
+    expect((await edit("GET http://a\nHTTP 200\n", status("20"))).changed).toBe(false);
+  });
+
+  test("toggling comments the line out and back exactly; CRLF and BOM files keep their bytes", async () => {
+    const source = "﻿GET http://a\r\nHTTP 200\r\n[Asserts]\r\nheader \"X\" == \"y\"  # c\r\nbody exists\r\n";
+    const off = await edit(source, { kind: "toggle", entry: 0, list: "asserts", row: 0 });
+    expect(off.after).toBe("﻿GET http://a\r\nHTTP 200\r\n[Asserts]\r\n#~ header \"X\" == \"y\"  # c\r\nbody exists\r\n");
+    const [entry] = (await parser.project(off.document.state.doc.toString()))!;
+    expect(entry.asserts[0].parts?.query.args[0].text).toBe("X");
+    expect((await edit(off.after, { kind: "toggle", entry: 0, list: "asserts", row: 0 })).after).toBe(source);
+    expect((await edit(source, at(1, { part: "not" }))).after).toBe("﻿GET http://a\r\nHTTP 200\r\n[Asserts]\r\nheader \"X\" == \"y\"  # c\r\nbody not exists\r\n");
+    expect((await edit(source, { kind: "remove", entry: 0, list: "asserts", row: 0 })).after).toBe("﻿GET http://a\r\nHTTP 200\r\n[Asserts]\r\nbody exists\r\n");
+  });
+});
+
+describe("auth", () => {
+  const authType = (type: AuthType): Intent => ({ kind: "authType", entry: 0, type });
+  const state = async (source: string) => authOf((await parser.project(source))![0]);
+
+  test("reads Basic, Bearer, and anything else as other, never converted", async () => {
+    expect(await state("GET http://a\n")).toEqual({ type: "none" });
+    expect(await state("GET http://a\n[BasicAuth]\nbob\\:x: {{pw}}\n")).toMatchObject({ type: "basic", row: { key: { text: "bob\\:x" }, value: { text: "{{pw}}" } } });
+    expect(await state("GET http://a\n[BasicAuth]\n")).toEqual({ type: "basic", row: null });
+    expect(await state("GET http://a\nauthorization: bearer {{t}}\n")).toMatchObject({ type: "bearer", token: { text: "{{t}}" } });
+    expect(await state("GET http://a\nAuthorization: Bearer\n")).toMatchObject({ type: "bearer", token: { text: "", prefix: " " } });
+    expect((await state("GET http://a\nAuthorization: Basic Ym9i\n")).type).toBe("other");
+    expect((await state("GET http://a\n[Options]\nuser: bob:secret\n")).type).toBe("other");
+    expect((await state("GET http://a\nAuthorization: Bearer x\n[BasicAuth]\nu: p\n")).type).toBe("other");
+    // A disabled header doesn't count.
+    expect((await state("GET http://a\n#~ Authorization: Basic x\n[BasicAuth]\nu: p\n")).type).toBe("basic");
+  });
+
+  test("switching types removes the old and adds the new after the headers; other auth is left alone", async () => {
+    const plain = "GET http://a\nAccept: x\n[Query]\nq: 1\n";
+    const basic = (await edit(plain, authType("basic"))).after;
+    expect(basic).toBe("GET http://a\nAccept: x\n[BasicAuth]\n[Query]\nq: 1\n");
+    const bearer = (await edit(basic, authType("bearer"))).after;
+    expect(bearer).toBe("GET http://a\nAccept: x\nAuthorization: Bearer\n[Query]\nq: 1\n");
+    expect((await edit(bearer, authType("basic"))).after).toBe(basic);
+    expect((await edit(bearer, authType("none"))).after).toBe(plain);
+    expect((await edit("GET http://a\n[BasicAuth]\nu: p\n\nGET http://b\n", authType("none"))).after).toBe("GET http://a\n\nGET http://b\n");
+    expect((await edit("GET http://a\r\n", authType("bearer"))).after).toBe("GET http://a\r\nAuthorization: Bearer\r\n");
+    expect((await edit("GET http://a\nAuthorization: Basic Ym9i\n", authType("none"))).changed).toBe(false);
+  });
+
+  test("Basic user and password edit their line; the first user creates it; a password alone is refused", async () => {
+    const basic = (part: "user" | "password", value: string): Intent => ({ kind: "credentials", entry: 0, part, value });
+    const created = (await edit("GET http://a\n[BasicAuth]\nHTTP 200\n", basic("user", "bob:x"))).after;
+    expect(created).toBe("GET http://a\n[BasicAuth]\nbob\\:x:\nHTTP 200\n");
+    expect((await edit(created, basic("password", "{{pw}}"))).after).toBe("GET http://a\n[BasicAuth]\nbob\\:x: {{pw}}\nHTTP 200\n");
+    expect((await edit("GET http://a\n[BasicAuth]\nbob: {{pw}}  # c\n", basic("user", "{{user}}"))).after).toBe("GET http://a\n[BasicAuth]\n{{user}}: {{pw}}  # c\n");
+    const document = open("GET http://a\n[BasicAuth]\n");
+    expect(await document.applyVisual(basic("password", "x"))).toBe("refused");
+    expect(document.snapshot()).toBe("GET http://a\n[BasicAuth]\n");
+  });
+
+  test("the bearer token edits after 'Bearer', adding the space when there was none", async () => {
+    const bearer = (value: string): Intent => ({ kind: "bearer", entry: 0, value });
+    expect((await edit("GET http://a\nAuthorization: Bearer\n", bearer("{{token}}"))).after).toBe("GET http://a\nAuthorization: Bearer {{token}}\n");
+    expect((await edit("GET http://a\nAuthorization: bearer  abc # c\n", bearer("{{t}}"))).after).toBe("GET http://a\nAuthorization: bearer  {{t}} # c\n");
+  });
+
+  test("literal credentials are found; templates aren't literal", async () => {
+    const literal = async (source: string) => hasLiteralCredentials((await parser.project(source))!);
+    expect(await literal("GET http://a\n[BasicAuth]\nbob: {{pw}}\n")).toBe(false);
+    expect(await literal("GET http://a\n[BasicAuth]\nbob: hunter2\n")).toBe(true);
+    expect(await literal("GET http://a\n[BasicAuth]\n#~ bob: hunter2\n")).toBe(false);
+    expect(await literal("GET http://a\nAuthorization: Bearer {{token}}\n")).toBe(false);
+    expect(await literal("GET http://a\nAuthorization: Bearer abc\n")).toBe(true);
+    expect(await literal("GET http://a\nAuthorization: Bearer\n")).toBe(false);
+    expect(await literal("GET http://a\n[Options]\nuser: bob:{{pw}}\n")).toBe(false);
+    expect(await literal("GET http://a\n[Options]\nuser: bob:secret\n")).toBe(true);
+    expect(await literal("GET http://a\nX-API-Key: {{key}}\n")).toBe(false);
+    expect(await literal("GET http://a\n[Query]\napi_key: abc\n")).toBe(true);
+    expect(await literal("GET http://a?key=abc\n")).toBe(true);
+    expect(await literal("GET http://a?pageToken=abc\n")).toBe(false);
+  });
+
+  test("API keys: read by name, moved between headers and [Query], edited as cells", async () => {
+    expect(await state("GET http://a\nX-API-Key: {{k}}\n")).toMatchObject({ type: "apiKey", list: "headers", index: 0, row: { value: { text: "{{k}}" } } });
+    expect(await state("GET http://a\nAccept: x\n[Query]\nq: 1\naccess_token: t\n")).toMatchObject({ type: "apiKey", list: "params", index: 1 });
+    expect(await state("GET http://a\nIdempotency-Key: x\n[Query]\npageToken: t\n")).toEqual({ type: "none" });
+    expect(await state("GET http://a\nOcp-Apim-Subscription-Key: x\n")).toMatchObject({ type: "apiKey" });
+    expect((await state("GET http://a?api_key=x\n")).type).toBe("other");
+    expect((await state("GET http://a\nX-API-Key: x\nAuthorization: Bearer t\n")).type).toBe("other");
+    const added = (await edit("GET http://a\nAccept: x\n", authType("apiKey"))).after;
+    expect(added).toBe("GET http://a\nAccept: x\nX-API-Key:\n");
+    const valued = (await edit(added, { kind: "cell", entry: 0, list: "headers", row: 1, part: "value", value: "{{key}}" })).after;
+    expect(valued).toBe("GET http://a\nAccept: x\nX-API-Key: {{key}}\n");
+    const query = (await edit(valued, { kind: "apiKeyIn", entry: 0, in: "params" })).after;
+    expect(query).toBe("GET http://a\nAccept: x\n[Query]\nX-API-Key: {{key}}\n");
+    expect((await edit(query, { kind: "apiKeyIn", entry: 0, in: "headers" })).after).toBe("GET http://a\nAccept: x\nX-API-Key: {{key}}\n[Query]\n");
+    expect((await edit(query, authType("bearer"))).after).toBe("GET http://a\nAccept: x\nAuthorization: Bearer\n[Query]\n");
+  });
+
+  test("Digest, NTLM and Negotiate: [Options] user plus the switch; credentials carry over from Basic", async () => {
+    expect(await state("GET http://a\n[Options]\nuser: bob:{{pw}}\ndigest: true\n")).toMatchObject({ type: "digest", user: { text: "bob" }, password: { text: "{{pw}}" } });
+    expect((await state("GET http://a\n[Options]\nuser: bob:x\ndigest: false\n")).type).toBe("other");
+    expect((await state("GET http://a\n[Options]\nntlm: true\n")).type).toBe("other");
+    expect((await state("GET http://a\n[Options]\nuser: b:x\nntlm: true\ndigest: true\n")).type).toBe("other");
+    const digest = (await edit("GET http://a\nAccept: x\n[BasicAuth]\nbob: {{pw}}\n", authType("digest"))).after;
+    expect(digest).toBe("GET http://a\nAccept: x\n[Options]\nuser: bob:{{pw}}\ndigest: true\n");
+    const ntlm = (await edit(digest, authType("ntlm"))).after;
+    expect(ntlm).toBe("GET http://a\nAccept: x\n[Options]\nuser: bob:{{pw}}\nntlm: true\n");
+    expect((await edit(ntlm, authType("basic"))).after).toBe("GET http://a\nAccept: x\n[BasicAuth]\nbob: {{pw}}\n");
+    expect((await edit(ntlm, authType("none"))).after).toBe("GET http://a\nAccept: x\n");
+    // Other options stay; new lines go under the existing [Options].
+    const kept = (await edit("GET http://a\n[Options]\ninsecure: true\n", authType("negotiate"))).after;
+    expect(kept).toBe("GET http://a\n[Options]\nuser:\nnegotiate: true\ninsecure: true\n");
+    expect((await edit(kept, authType("none"))).after).toBe("GET http://a\n[Options]\ninsecure: true\n");
+    // The fields edit either side of the first ":"; a password before any user keeps the ":".
+    const cred = (part: "user" | "password", value: string): Intent => ({ kind: "credentials", entry: 0, part, value });
+    expect((await edit(kept, cred("password", "{{pw}}"))).after).toBe("GET http://a\n[Options]\nuser: :{{pw}}\nnegotiate: true\ninsecure: true\n");
+    const named = (await edit(kept, cred("user", "bob"))).after;
+    expect(named).toBe("GET http://a\n[Options]\nuser: bob\nnegotiate: true\ninsecure: true\n");
+    expect((await edit(named, cred("password", "x:y"))).after).toBe("GET http://a\n[Options]\nuser: bob:x:y\nnegotiate: true\ninsecure: true\n");
+    expect((await edit(named, cred("user", "a:b"))).changed).toBe(false);
+    expect((await edit("GET http://a\r\n", authType("digest"))).after).toBe("GET http://a\r\n[Options]\r\nuser:\r\ndigest: true\r\n");
+  });
+});
+
+describe("integrated authoring", () => {
+  // S5.4: body, auth, status and an assertion edited on one request; everything else survives byte for byte, and
+  // undoing every edit gives back the original file.
+  const original = [
+    "# Create an item",
+    "POST https://api.example.com/items?trace=1",
+    "Accept: application/json",
+    "X-Dup: one",
+    "X-Dup: two  # trailing",
+    "#~ X-Debug: true",
+    "[Query]",
+    "page: {{page}}",
+    "[Cookies]",
+    "session: abc",
+    "[Options]",
+    "insecure: true",
+    "HTTP 201",
+    "[Captures]",
+    "id: jsonpath \"$.id\"",
+    "",
+    "# Untouched",
+    "GET https://api.example.com/items/{{id}}",
+    "X-Dup: one",
+    "X-Dup: one",
+    "HTTP 200",
+    "",
+  ].join("\n");
+
+  test("body, auth and assertions leave unrelated syntax alone", async () => {
+    const document = open(original);
+    const steps: Intent[] = [
+      { kind: "body", entry: 0, value: "{\"name\": \"{{name}}\"}", lang: "json" },
+      { kind: "authType", entry: 0, type: "bearer" },
+      { kind: "bearer", entry: 0, value: "{{token}}" },
+      { kind: "status", entry: 0, value: "200" },
+      { kind: "addAssert", entry: 0, text: "jsonpath \"$.id\" exists" },
+    ];
+    for (const step of steps) expect(await document.applyVisual(step)).toBe("applied");
+    expect(document.snapshot()).toBe([
+      "# Create an item",
+      "POST https://api.example.com/items?trace=1",
+      "Accept: application/json",
+      "X-Dup: one",
+      "X-Dup: two  # trailing",
+      "#~ X-Debug: true",
+      "Authorization: Bearer {{token}}",
+      "[Query]",
+      "page: {{page}}",
+      "[Cookies]",
+      "session: abc",
+      "[Options]",
+      "insecure: true",
+      "```json",
+      "{\"name\": \"{{name}}\"}",
+      "```",
+      "HTTP 200",
+      "[Captures]",
+      "id: jsonpath \"$.id\"",
+      "[Asserts]",
+      "jsonpath \"$.id\" exists",
+      "",
+      "# Untouched",
+      "GET https://api.example.com/items/{{id}}",
+      "X-Dup: one",
+      "X-Dup: one",
+      "HTTP 200",
+      "",
+    ].join("\n"));
+    while (undo(asEditor(document)));
+    expect(document.snapshot()).toBe(original);
+  });
+
+  test("the comment heading the next request stays with it", async () => {
+    const next = "\n# next\nGET http://b\n";
+    expect((await edit(`GET http://a\n[BasicAuth]\nu: p\n${next}`, { kind: "authType", entry: 0, type: "none" })).after).toBe(`GET http://a\n${next}`);
+    expect((await edit(`GET http://a\nX: 1\n${next}`, { kind: "body", entry: 0, value: "x", lang: "" })).after).toBe(`GET http://a\nX: 1\n\`\`\`\nx\n\`\`\`\n${next}`);
+    expect((await edit("GET http://a\n[Form]\na: 1\n# next\nGET http://b\n", { kind: "bodyType", entry: 0, type: "none" })).after).toBe("GET http://a\n# next\nGET http://b\n");
+    expect((await edit(`GET http://a\n${next}`, { kind: "add", entry: 0, list: "captures", key: "c", value: "body" })).after).toBe(`GET http://a\nHTTP *\n[Captures]\nc: body\n${next}`);
+    expect((await edit(`GET http://a\nHTTP 200\n${next}`, { kind: "addAssert", entry: 0, text: "body exists" })).after).toBe(`GET http://a\nHTTP 200\n[Asserts]\nbody exists\n${next}`);
+    // Removing a request takes its own heading comment, never the next one's; a comment set apart by blank lines stays.
+    const three = "GET http://a\n\n# b\nGET http://b\n\n# section\n\n# c\nGET http://c\n";
+    expect((await edit(three, { kind: "removeEntry", entry: 0 })).after).toBe("# b\nGET http://b\n\n# section\n\n# c\nGET http://c\n");
+    expect((await edit(three, { kind: "removeEntry", entry: 1 })).after).toBe("GET http://a\n\n# section\n\n# c\nGET http://c\n");
+    expect((await edit(three, { kind: "removeEntry", entry: 2 })).after).toBe("GET http://a\n\n# b\nGET http://b\n\n# section\n");
   });
 });

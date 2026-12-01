@@ -94,7 +94,26 @@ The sidebar is collapsible and resizable. The request/response divider is dragga
 - Switching modes does **not** serialize a new file; both views refer to the same CodeMirror document state or a shared authoritative document controller.
 - The visual editor renders recognized fields; unrecognized sections remain intact. When unsupported syntax intersects a proposed edit, mark that field read-only and offer **Edit in Raw**.
 - Do not silently discard comments, formatting, duplicate headers, variable interpolation, or unknown sections.
-- For multi-entry files, MVP supports execution and raw editing; visual editing may be scoped to a selected supported entry only.
+- Multi-entry files are edited visually one card per request; adding, removing and running up to a request work per card.
+
+#### Supported visual syntax
+
+What Visual mode edits, per request. "Kept" means the text is preserved byte for byte but not shown; "read-only" means shown with **Edit in Raw**. Every edit rewrites only its own span (see §6.2); an edit that would turn a readable request into a syntax error is refused and held, marked, in its field.
+
+| Construct | Visual | Notes |
+|---|---|---|
+| Method, URL | Edit | `{{templates}}` kept as typed. |
+| Query pairs in the URL | Edit (Params) | Written percent-encoded; turning one off moves it to `[Query]` as a `#~` row. |
+| Headers, `[Query]`, `[Form]`, `[Multipart]` rows | Edit, add, remove, toggle | Duplicate keys are separate rows. Disabled rows are `#~ key: value`. Multipart file parts are `file,path; type` (no escape exists for `;`). |
+| Body: none, ```` ```json ````, ```` ``` ````, any other fenced language | Edit | Edits between the fences; JSON↔Text changes only the fence word. Another language (e.g. ```` ```graphql ````) shows as Text. |
+| Body: raw JSON (unfenced) | Edit | Written only while it parses (templates allowed); otherwise held, marked. |
+| Body: one-line `` `text` ``, `file,…;`, `base64,…;`, `hex,…;`, raw XML | Read-only | |
+| Auth: `[BasicAuth]`, `Authorization: Bearer`, API key header or `[Query]` row, `[Options]` `user` + `digest`/`ntlm`/`negotiate` | Edit (Auth) | API keys are recognised by name (`isApiKeyName`). |
+| Auth: other Authorization schemes, `[Options] user` alone, an API key in the URL, more than one source | Read-only ("Other") | Never converted. |
+| `[Captures]` | Edit, add, remove, toggle | Query and filters edited as text. |
+| `HTTP` status, `[Asserts]` | Edit, add, remove, toggle | Pickers for all 18 queries, 32 filters, 26 predicates and nine value kinds (Hurl 8.1). Fenced/backtick values are read-only. |
+| `[Options]` (other than auth), `[Cookies]`, response headers, response body, comments | Kept | Edited in Raw. |
+| A request with a syntax error, no method/URL, or spans that don't read back | Read-only (whole card) | |
 
 ### 3.3 Keyboard behavior
 

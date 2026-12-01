@@ -16,7 +16,7 @@ const nouns = { headers: "header", params: "parameter", captures: "capture", for
  * the marker, so the file stays the only record. A URL query pair can't be commented out, so disabling one moves it
  * into [Query] as a disabled line (enabling it then leaves it there: Hurl sends [Query] params in the query string).
  */
-export function RowsEditor({ document, entry, list }: { document: DocumentController; entry: EntryProjection; list: Exclude<RowList, "url"> }) {
+export function RowsEditor({ document, entry, list }: { document: DocumentController; entry: EntryProjection; list: Exclude<RowList, "url" | "asserts"> }) {
   const rows = { headers: entry.headers, params: entry.params, captures: entry.captures, form: entry.form, multipart: entry.multipart }[list];
   const noun = nouns[list];
   const [draft, setDraft] = useState({ key: "", value: "" });

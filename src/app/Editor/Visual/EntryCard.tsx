@@ -9,6 +9,9 @@ import type { EntryProjection } from "../projection";
 import { composedUrl } from "../patches";
 import { RowsEditor } from "./RowsEditor";
 import { BodyEditor } from "./BodyEditor";
+import { AssertsEditor } from "./AssertsEditor";
+import { AuthEditor } from "./AuthEditor";
+import { authOf } from "../auth";
 import { SourceField } from "./SourceField";
 import type { EntryRun } from "./runs";
 
@@ -128,13 +131,17 @@ export function EntryCard({ document, entry, problem, onEditInRaw, isNew = false
               <TabList aria-label={`Request ${entry.index + 1} sections`} className="response-tabs">
                 <Tab id="headers" className="response-tab">Headers{entry.headers.length ? ` (${entry.headers.length})` : ""}</Tab>
                 <Tab id="params" className="response-tab">Params{(entry.params.length + entry.urlParams.length) ? ` (${entry.params.length + entry.urlParams.length})` : ""}</Tab>
+                <Tab id="auth" className="response-tab">Auth{authOf(entry).type !== "none" ? " •" : ""}</Tab>
                 <Tab id="body" className="response-tab">Body{entry.body || entry.formSection || entry.multipartSection ? " •" : ""}</Tab>
                 <Tab id="captures" className="response-tab">Captures{entry.captures.length ? ` (${entry.captures.length})` : ""}</Tab>
+                <Tab id="asserts" className="response-tab">Asserts{entry.asserts.length ? ` (${entry.asserts.length})` : ""}</Tab>
               </TabList>
               <TabPanel id="headers" className="mt-2"><RowsEditor document={document} entry={entry} list="headers" /></TabPanel>
               <TabPanel id="params" className="mt-2"><RowsEditor document={document} entry={entry} list="params" /></TabPanel>
+              <TabPanel id="auth" className="mt-2"><AuthEditor document={document} entry={entry} onEditInRaw={onEditInRaw} /></TabPanel>
               <TabPanel id="body" className="mt-2"><BodyEditor document={document} entry={entry} onEditInRaw={() => onEditInRaw(entry.body?.span.from ?? (entry.formSection ?? entry.multipartSection)?.from ?? entry.bodyInsert, entry.body?.span.to ?? (entry.formSection ?? entry.multipartSection)?.to ?? entry.bodyInsert)} /></TabPanel>
               <TabPanel id="captures" className="mt-2"><RowsEditor document={document} entry={entry} list="captures" /></TabPanel>
+              <TabPanel id="asserts" className="mt-2"><AssertsEditor document={document} entry={entry} onEditInRaw={onEditInRaw} /></TabPanel>
             </Tabs>
             {inRun && <p role="status" className="entry-run-details flex items-center gap-2 text-xs text-muted"><LoaderCircle size={12} aria-hidden="true" className="motion-safe:animate-spin" /> Running…</p>}
             {!inRun && run && <LastRun run={run} index={entry.index} onShowResponse={() => onShowResponse?.()} />}

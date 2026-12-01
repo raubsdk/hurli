@@ -2,7 +2,7 @@ import { Language, Parser, Query } from "web-tree-sitter";
 import runtimeUrl from "web-tree-sitter/web-tree-sitter.wasm?url";
 import grammarUrl from "./vendor/tree-sitter-hurl.wasm?url";
 import highlights from "./vendor/highlights.scm?raw";
-import { project, requestStarts, unreadable, type EntryProjection } from "./projection";
+import { assertParts, beforeTrailing, project, requestStarts, shift, unreadable, type EntryProjection, type ParseAssert } from "./projection";
 
 export interface HighlightSpan {
   from: number;
@@ -44,6 +44,19 @@ export class HurlParser {
     const instance = await this.load();
     const bounds = [0, ...requestStarts(source).filter((start) => start > 0), source.length];
     const entries: EntryProjection[] = [];
+    // A disabled (`#~`) assertion is a comment to the grammar; its parts come from parsing its text on its own.
+    const prefix = "GET x\nHTTP *\n[Asserts]\n";
+    const parseAssert: ParseAssert = (text) => {
+      const tree = instance.parse(prefix + text);
+      if (!tree) return null;
+      try {
+        const node = tree.rootNode.hasError ? null : tree.rootNode.descendantsOfType("assert")[0];
+        const parts = node ? assertParts(node, prefix + text) : null;
+        return parts && shift(parts, -prefix.length);
+      } finally {
+        tree.delete();
+      }
+    };
     for (let i = 0; i < bounds.length - 1; i++) {
       const tree = instance.parse(source.slice(0, bounds[i]).replace(/[^\n]/g, " ") + source.slice(bounds[i], bounds[i + 1]));
       if (!tree) return null;
@@ -51,14 +64,22 @@ export class HurlParser {
         // The blanked lines before a request parse as part of it; its range starts at its own first line. The last entry
         // runs to the next request, so text the grammar left outside it (junk after it) still belongs to its card, and
         // a request the grammar can't read at all still gets one, read-only.
-        const found = project(tree.rootNode, source);
+        const found = project(tree.rootNode, source, parseAssert);
         const text = source.slice(bounds[i], bounds[i + 1]);
         if (!found.length && text.split("\n").some((line) => line.trim() && !line.trim().startsWith("#"))) {
           entries.push(unreadable(source, bounds[i], bounds[i + 1], entries.length));
         }
+        // A request's range takes in the comment lines right above it, and ends where the next one's comments start
+        // (after its own blank lines), so removing a request never takes the comment heading the next one.
+        const next = bounds[i + 1];
+        const trailing = beforeTrailing(source, next);
+        const comment = source.slice(trailing, next).search(/^[ \t]*#/m);
         found.forEach((entry, at) => entries.push({
           ...entry, index: entries.length,
-          range: { from: Math.max(entry.range.from, bounds[i]), to: at === found.length - 1 ? Math.max(entry.range.to, bounds[i + 1]) : entry.range.to },
+          range: {
+            from: at === 0 && i > 0 ? beforeTrailing(source, bounds[i], false) : Math.max(entry.range.from, bounds[i]),
+            to: at === found.length - 1 ? (comment < 0 ? next : trailing + comment) : entry.range.to,
+          },
         }));
       } finally {
         tree.delete();

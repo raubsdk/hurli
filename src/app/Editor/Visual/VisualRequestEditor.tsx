@@ -68,7 +68,7 @@ export function VisualRequestEditor({ document, onEditInRaw }: { document: Docum
   if (projection.entries.length) creating.current = false; // the next empty state starts a fresh draft
   const draft: EntryProjection = {
     index: 0, range: { from: 0, to: 0 }, method: { from: 0, to: 0, text: draftMethod }, url: { from: 0, to: 0, text: "" },
-    headers: [], params: [], paramsSection: null, form: [], formSection: null, multipart: [], multipartSection: null, headerInsert: 0, body: null, bodyInsert: 0, captures: [], capturesSection: null, response: null, captureInsert: 0, urlParams: [], queryStart: null, editable: true, draft: true,
+    headers: [], params: [], paramsSection: null, form: [], formSection: null, multipart: [], multipartSection: null, headerInsert: 0, body: null, bodyInsert: 0, captures: [], capturesSection: null, response: null, captureInsert: 0, basicAuth: null, options: null, asserts: [], assertsSection: null, assertInsert: 0, status: null, urlParams: [], queryStart: null, editable: true, draft: true,
   };
   const entries = projection.entries.length ? projection.entries : [draft];
 

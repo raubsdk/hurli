@@ -192,7 +192,8 @@ export class Collections {
   /** Bumped when the watcher sees files change on disk (not when the tree merely loads a folder), for Environments. */
   public readonly changed = new Signal(0);
 
-  /** Asked before every save; false keeps the edits unsaved. Environments sets it to warn about secrets files git doesn't ignore. */
+  /** Asked before every save; false keeps the edits unsaved. Environments sets it to warn about secrets files git
+   *  doesn't ignore, and about passwords or tokens written into a request. */
   public confirmSave: (document: DocumentController) => Promise<boolean> = async () => true;
 
   /** Saves, and on a disk conflict lets the user overwrite, reload the disk version, or keep editing. */
@@ -288,6 +289,7 @@ export class Collections {
       return;
     }
     if (!document.changes.get().dirty || document.persistence.get().saving) return;
+    if (!await this.confirmSave(document)) return;
     try {
       // ponytail: if the write fails, the empty file create_document made stays behind; delete it if that shows up.
       const file = await this.createUnique(root, "untitled");

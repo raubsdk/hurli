@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import type { Collections } from "../Collections/Collections";
 import type { DocumentController } from "../Editor/DocumentController";
+import { hasLiteralCredentials } from "../Editor/auth";
 
 /** One environment from Rust's `list_environments` (see src-tauri/src/environments.rs for the file rules). */
 export interface Environment {
@@ -56,6 +57,8 @@ export class Environments {
   protected request = 0;
   /** Tabs whose save warning was accepted; asked once per tab. */
   protected warned = new WeakSet<DocumentController>();
+  /** Tabs whose literal-credentials warning was accepted; also asked once per tab. */
+  protected credentialsWarned = new WeakSet<DocumentController>();
 
   public constructor(protected readonly collections: Collections) {}
 
@@ -119,8 +122,24 @@ export class Environments {
     return null;
   }
 
-  /** Before saving a secrets file git doesn't ignore (or can't vouch for), say so once per tab. */
+  /** Before saving a secrets file git doesn't ignore (or can't vouch for), or a request with a password or token
+   *  written in it, say so once per tab. */
   protected async confirmSave(document: DocumentController): Promise<boolean> {
+    return await this.confirmSecretsFile(document) && await this.confirmCredentials(document);
+  }
+
+  protected async confirmCredentials(document: DocumentController): Promise<boolean> {
+    if (document.kind !== "hurl" || !document.parser || this.credentialsWarned.has(document)) return true;
+    const entries = await document.parser.project(document.snapshot());
+    if (!entries || !hasLiteralCredentials(entries)) return true;
+    const ok = await confirm(`“${document.name}” has a password or token written in it, so anyone with the file can read it. A {{variable}} from a secrets file (.env.secrets) keeps it out.`, {
+      title: "Save credentials in the file?", kind: "warning", okLabel: "Save anyway", cancelLabel: "Keep editing",
+    });
+    if (ok) this.credentialsWarned.add(document);
+    return ok;
+  }
+
+  protected async confirmSecretsFile(document: DocumentController): Promise<boolean> {
     const status = this.unprotected(document.path);
     if (!status || this.warned.has(document)) return true;
     const ok = await confirm(status === "tracked"

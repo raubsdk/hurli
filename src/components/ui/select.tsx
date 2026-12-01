@@ -2,8 +2,10 @@ import { Button, ListBox, ListBoxItem, Popover, Select as SelectPrimitive, Selec
 import { ChevronDown } from "lucide-react";
 
 // shadcn's Select, built on React Aria like the other ui/ primitives, with the context menu's popover surface.
-export function Select<T extends string>({ value, onChange, options, className = "", ...props }: {
-  value: T;
+export function Select<T extends string>({ value, onChange, options, className = "", placeholder, ...props }: {
+  /** null shows `placeholder`: a picker that acts on choice and keeps no value (e.g. "Add filter"). */
+  value: T | null;
+  placeholder?: string;
   onChange: (value: T) => void;
   /** `className` and `data-*` go on that option's row, e.g. to colour it. */
   options: { value: T; label: string; className?: string; data?: Record<`data-${string}`, string> }[];
@@ -14,7 +16,7 @@ export function Select<T extends string>({ value, onChange, options, className =
   [data: `data-${string}`]: string | undefined;
 }) {
   return (
-    <SelectPrimitive {...props} selectedKey={value} onSelectionChange={(key) => { if (key !== null) onChange(key as T); }} className={className}>
+    <SelectPrimitive {...props} placeholder={placeholder} selectedKey={value} onSelectionChange={(key) => { if (key !== null) onChange(key as T); }} className={className}>
       <Button className="select-trigger" data-tooltip={props["aria-label"]}>
         <SelectValue className="truncate" />
         <ChevronDown size={14} aria-hidden="true" className="shrink-0 opacity-50" />
