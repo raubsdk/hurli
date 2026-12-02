@@ -321,7 +321,7 @@ Acceptance:
 
 ## Post-release backlog (2 December)
 
-Loose ends from the sprint review after v0.2.0, implemented the same day. **Acceptance pending:** no checks have been run yet (the explicit-instruction rule above), and none has been seen in the app.
+Loose ends from the sprint review after v0.2.0, implemented the same day. **Accepted (2 December):** the user accepted the backlog after `bun test` (100 pass, 10 files) and `tsc` (clean) ran, and confirmed the tests pass. The first `bun test` run failed one check: the capture-pickers test expected `query: null` on a disabled line, where the projection leaves it absent, so the test was corrected.
 
 - **Referenced files (the Sprint 0 contract):** Hurl already confines the files a request sends to its folder (see the [integration notes](<Sprint 0 Integration Notes.md>), "Referenced-file contract"); Hurli now names the failure ("File outside this request's folder", `report.rs` kind `file`, `Outcome.tsx`) instead of "Request failed". Tests: `sends_only_files_inside_the_request_folder` (real Hurl: `..`, absolute, symlink and multipart refused; a file inside accepted), `classifies_failures_from_exit_codes_and_curl_codes`.
 - **Links in rendered HTML** open in the default browser: the frame gains `allow-same-origin` (scripts stay blocked) so Hurli can catch clicks, and only absolute http(s) links open, through the opener plugin's default scope (`renderers.tsx` `externalLink`; test in `tests/renderers.test.ts`). Relative links do nothing, since renderers don't know the response's URL.
