@@ -35,6 +35,8 @@ export interface Row {
   key: Field;
   value: Field;
   enabled: boolean;
+  /** A capture's query and filters, for the pickers it shares with assertions; absent on other rows and disabled lines. */
+  query?: QueryParts | null;
 }
 
 /** Hurli's marker for a disabled header or param line; nothing else writes it. */
@@ -77,9 +79,13 @@ export interface AssertValue {
   content: Field;
 }
 
-export interface AssertParts {
+/** A query and its filters: the start of an assertion, or a capture's value. */
+export interface QueryParts {
   query: AssertPart;
   filters: AssertPart[];
+}
+
+export interface AssertParts extends QueryParts {
   /** The `not` token, when there is one. */
   not: Span | null;
   /** `name` is the operator (`==`, `contains`, `exists`…); `span` its token; `func` the operator with its value. */
@@ -235,12 +241,19 @@ function captureRow(capture: Node, source: string): Row | null {
   const query = capture.namedChildren.find((child) => child?.type === "query");
   if (!key || !query) return null;
   const to = Math.max(...capture.children.filter((child): child is Node => !!child && child.type !== "comment" && child.startIndex >= query.startIndex && !!child.text.trim()).map((child) => child.endIndex));
+  const name = query.namedChildren[0];
   return {
     line: { from: lineStart(source, capture.startIndex), to: lineEnd(source, to) },
     key: field(key, source),
     value: { from: query.startIndex, to, text: source.slice(query.startIndex, to) },
     enabled: true,
+    query: name ? { query: part(name, source), filters: filtersOf(capture, source) } : null,
   };
+}
+
+/** The `filter` children of an assert or capture node, in order. */
+function filtersOf(node: Node, source: string): AssertPart[] {
+  return node.namedChildren.filter((child): child is Node => child?.type === "filter" && !!child.namedChildren[0]).map((filter) => part(filter.namedChildren[0]!, source));
 }
 
 /** A query/filter argument node's content, inside its delimiters. */
@@ -290,7 +303,7 @@ export function assertParts(node: Node, source: string): AssertParts | null {
   }
   return {
     query: part(query, source),
-    filters: node.namedChildren.filter((child): child is Node => child?.type === "filter" && !!child.namedChildren[0]).map((filter) => part(filter.namedChildren[0]!, source)),
+    filters: filtersOf(node, source),
     not: notNode ? { from: notNode.startIndex, to: notNode.endIndex } : null,
     predicate: { name: operator.children[0]!.text, span: { from: operator.children[0]!.startIndex, to: operator.children[0]!.endIndex }, func: { from: func.startIndex, to: func.endIndex }, value },
   };

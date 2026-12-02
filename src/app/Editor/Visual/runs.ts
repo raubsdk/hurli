@@ -8,6 +8,8 @@ export interface EntryRun {
   captures: { name: string; value: string }[];
   /** Failed assertion messages. */
   failed: string[];
+  /** Each assertion's result by its 1-based source line, as the file was when it ran (the status's is its HTTP line). */
+  asserts: Map<number, { success: boolean; message: string | null }>;
   /** The run's error, when it stopped at this request for another reason (e.g. a capture that matched nothing). */
   error: string | null;
   ok: boolean;
@@ -31,6 +33,7 @@ export function runsByEntry(result: RunResult, stale: boolean): Map<number, Entr
     const owns = failing === entry.index;
     runs.set(entry.index - 1, {
       status: last?.response.status ?? null, time: entry.time, captures: entry.captures ?? [], failed,
+      asserts: new Map(entry.asserts.map((assertion) => [assertion.line, assertion])),
       error: owns && !failed.length ? error : null, ok: !failed.length && !owns, stale,
     });
   }

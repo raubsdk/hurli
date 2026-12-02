@@ -35,7 +35,7 @@ The response panel shows the last run of the file in the active tab. Choose a re
 
 Drag the divider to resize the panel, or expand it to fill the window; <kbd>Esc</kbd> puts it back.
 
-In the Visual editor, each card shows its own result under its fields: the status, time, values it captured for later requests (hidden until you reveal them), and failed assertions.
+In the Visual editor, each card shows its own result under its fields: the status, time, values it captured for later requests (hidden until you reveal them), and failed assertions. On the **Asserts** tab, each assertion and the expected status are marked passed or failed, until you edit the file.
 
 When a run fails, the panel says why, for example:
 
@@ -43,11 +43,14 @@ When a run fails, the panel says why, for example:
 |---|---|
 | Assertion failed | The response arrived, but an assertion didn't hold. The **Tests** tab lists them. |
 | Missing variable | A `{{variable}}` has no value. Choose an environment that sets it, or capture it in an earlier request. |
+| File outside this request's folder | A `file,…;` body or multipart file isn't in the request's folder or below it, so Hurl won't send it. |
 | Couldn't connect, Host not found, TLS error, Timed out | The request didn't get a response. |
 | Syntax error | Hurl couldn't read the file. |
 | Stopped after 60 seconds | The run reached Hurli's limit. |
 
 Secret values are replaced with `***` everywhere Hurli shows results.
+
+In a rendered HTML response, clicking a link opens it in your browser. Links with a relative address do nothing.
 
 ## Large responses
 

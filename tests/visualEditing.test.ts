@@ -283,7 +283,7 @@ describe("disabled rows (#~ lines)", () => {
 
 describe("request bodies", () => {
   const body = (value: string, lang = "json"): Intent => ({ kind: "body", entry: 0, value, lang });
-  const type = (to: "json" | "text" | "none"): Intent => ({ kind: "bodyType", entry: 0, type: to });
+  const type = (to: "json" | "graphql" | "text" | "none"): Intent => ({ kind: "bodyType", entry: 0, type: to });
 
   test("a new body is fenced after the headers and sections, in the file's line ending", async () => {
     expect((await edit("POST http://a\nX: 1\n[Query]\nq: 1\nHTTP 200\n", body('{"a": 1}'))).after)
@@ -311,6 +311,17 @@ describe("request bodies", () => {
     expect((await edit("POST http://a\n```\nhi\n```\n", type("json"))).after).toBe("POST http://a\n```json\nhi\n```\n");
     expect((await edit('POST http://a\n{"a": 1}\nHTTP 200\n', type("text"))).after).toBe('POST http://a\n```\n{"a": 1}\n```\nHTTP 200\n');
     expect((await edit(fenced, type("none"))).after).toBe("POST http://a\nHTTP 200\n");
+  });
+
+  test("GraphQL bodies are ```graphql fences: created, edited, and switched by the fence word", async () => {
+    const query = 'query {\n  user(id: "{{id}}") { name }\n}\nvariables {\n  "id": 1\n}';
+    const created = (await edit("POST http://a\nHTTP 200\n", body(query, "graphql"))).after;
+    expect(created).toBe(`POST http://a\n\`\`\`graphql\n${query}\n\`\`\`\nHTTP 200\n`);
+    const [entry] = (await parser.project(created))!;
+    expect([entry.body?.kind, entry.body?.lang, entry.body?.content.text]).toEqual(["fenced", "graphql", query]);
+    expect((await edit(created, type("json"))).after).toBe(created.replace("```graphql", "```json"));
+    expect((await edit("POST http://a\n```\nquery { a }\n```\n", type("graphql"))).after).toBe("POST http://a\n```graphql\nquery { a }\n```\n");
+    expect((await edit('POST http://a\n{"a": 1}\n', type("graphql"))).after).toBe('POST http://a\n```graphql\n{"a": 1}\n```\n');
   });
 
   test("other bodies, and text that would close the fence, aren't written", async () => {
@@ -369,6 +380,19 @@ describe("captures", () => {
       ["id", "jsonpath \"$.id\" toInt", true],
     ]);
     expect(entry.editable).toBe(true);
+  });
+
+  test("an enabled capture edits with the assertion's query and filter pickers; nothing else on the line changes", async () => {
+    const source = "GET http://a\nHTTP 200\n[Captures]\n#~ off: header \"Location\"\nid: jsonpath \"$.id\" toInt # note\n";
+    const [entry] = (await parser.project(source))!;
+    expect(entry.captures.map((row) => row.query && [row.query.query.name, row.query.query.args.map((arg) => arg.text), row.query.filters.map((filter) => filter.name)]))
+      .toEqual([null, ["jsonpath", ["$.id"], ["toInt"]]]);
+    const capture = (edit: Extract<Intent, { kind: "capture" }>["edit"]): Intent => ({ kind: "capture", entry: 0, row: 1, edit });
+    expect((await edit(source, capture({ part: "queryArg", index: 0, value: "$.user.id" }))).after).toBe(source.replace("$.id", "$.user.id"));
+    expect((await edit(source, capture({ part: "filter", filter: 0, name: "count" }))).after).toBe(source.replace("toInt", "count"));
+    expect((await edit(source, capture({ part: "addFilter", name: "count" }))).after).toBe(source.replace("toInt", "toInt count"));
+    expect((await edit(source, capture({ part: "removeFilter", filter: 0 }))).after).toBe(source.replace(" toInt", ""));
+    expect((await edit(source, { kind: "capture", entry: 0, row: 0, edit: { part: "addFilter", name: "count" } })).changed).toBe(false);
   });
 
   test("adding one goes after the last capture, before [Asserts] in a new section, or after HTTP * with no response", async () => {

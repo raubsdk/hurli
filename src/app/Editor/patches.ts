@@ -1,5 +1,5 @@
 import type { ChangeSpec } from "@codemirror/state";
-import { DISABLED, type Arg, type AssertParts, type EntryProjection, type Field, type Row } from "./projection";
+import { DISABLED, type Arg, type AssertParts, type EntryProjection, type Field, type QueryParts, type Row } from "./projection";
 import { escapeIn, filterText, FILTERS, has, PREDICATES, QUERIES, queryText, valueText, type ValueKind } from "./asserts";
 import { authOf, credentialsOf, isScheme, type AuthType } from "./auth";
 
@@ -36,13 +36,15 @@ export type Intent =
    *  A URL pair can't be commented out, so disabling one moves it to [Query] as a disabled line. */
   | { kind: "toggle"; entry: number; list: RowList; row: number }
   | { kind: "addEntry"; method: string; url: string }
-  /** The body's text. With no body yet, a fenced block of `lang` ("json" or "") is created for it. */
+  /** The body's text. With no body yet, a fenced block of `lang` ("json", "graphql" or "") is created for it. */
   | { kind: "body"; entry: number; value: string; lang: string }
-  /** "json" or "text" switches a body's kind (fence language; raw JSON gets fenced); "none" removes the body, or the
-   *  `[Form]` section with its rows. */
-  | { kind: "bodyType"; entry: number; type: "json" | "text" | "none" }
+  /** "json", "graphql" or "text" switches a body's kind (fence language; raw JSON gets fenced); "none" removes the body,
+   *  or the `[Form]` section with its rows. */
+  | { kind: "bodyType"; entry: number; type: "json" | "graphql" | "text" | "none" }
   | { kind: "removeEntry"; entry: number }
   | { kind: "assert"; entry: number; row: number; edit: AssertEdit }
+  /** A capture's query or filters, edited with the assertion pickers (an enabled capture the grammar reads). */
+  | { kind: "capture"; entry: number; row: number; edit: QueryEdit }
   /** A new `[Asserts]` line (see assertText). */
   | { kind: "addAssert"; entry: number; text: string }
   /** The expected status (`200`, `*`); with no response yet, an `HTTP` line is added. */
@@ -131,9 +133,10 @@ function splitUrl(url: string) {
 const argContent = (arg: Arg, value: string) => (arg.delim === "quoted" ? escapeIn(value, '"') : arg.delim === "regex" ? escapeIn(value, "/") : oneLine(value).trim());
 
 /** The change for one part of an assertion. Other parts, spacing and a trailing comment are never rewritten. */
-function assertPatch(parts: AssertParts, edit: AssertEdit): ChangeSpec | null {
-  const { query, filters, predicate } = parts;
-  const value = predicate.value;
+/** The query and filter edits, shared by assertions and captures. */
+export type QueryEdit = Extract<AssertEdit, { part: "query" | "queryArg" | "filter" | "filterArg" | "addFilter" | "removeFilter" }>;
+
+function queryPatch({ query, filters }: QueryParts, edit: QueryEdit): ChangeSpec | null {
   switch (edit.part) {
     case "query":
       return has(QUERIES, edit.name) && edit.name !== query.name ? { from: query.span.from, to: query.span.to, insert: queryText(edit.name) } : null;
@@ -155,6 +158,15 @@ function assertPatch(parts: AssertParts, edit: AssertEdit): ChangeSpec | null {
       // With the space before it: from the end of the query or the filter before.
       return filter ? { from: (filters[edit.filter - 1] ?? query).span.to, to: filter.span.to } : null;
     }
+  }
+}
+
+function assertPatch(parts: AssertParts, edit: AssertEdit): ChangeSpec | null {
+  const { predicate } = parts;
+  const value = predicate.value;
+  switch (edit.part) {
+    case "query": case "queryArg": case "filter": case "filterArg": case "addFilter": case "removeFilter":
+      return queryPatch(parts, edit);
     case "not":
       return parts.not ? { from: parts.not.from, to: predicate.func.from } : { from: predicate.func.from, insert: "not " };
     case "predicate": {
@@ -206,6 +218,10 @@ export function patch(entries: EntryProjection[], source: string, eol: string, i
   if (intent.kind === "assert") {
     const parts = entry.asserts[intent.row]?.parts;
     return parts ? assertPatch(parts, intent.edit) : null;
+  }
+  if (intent.kind === "capture") {
+    const parts = entry.captures[intent.row]?.query;
+    return parts ? queryPatch(parts, intent.edit) : null;
   }
   if ((intent.kind === "toggle" || intent.kind === "remove") && intent.list === "asserts") {
     const row = entry.asserts[intent.row];
@@ -351,11 +367,11 @@ export function patch(entries: EntryProjection[], source: string, eol: string, i
     if (intent.type === "none" && section) return { from: section.from, to: section.to };
     if (!body || body.kind === "other") return null;
     if (intent.type === "none") return { from: body.span.from, to: body.span.to };
-    const lang = intent.type === "json" ? "json" : "";
+    const lang = intent.type === "text" ? "" : intent.type;
     if (body.kind === "fenced") return body.lang === lang ? null : { from: body.langSpan.from, to: body.langSpan.to, insert: lang };
     if (intent.type === "json") return null; // already raw JSON
-    // Raw JSON to text: the same text, fenced.
-    return [{ from: body.content.from, insert: `\`\`\`${eol}` }, { from: body.content.to, insert: `${eol}\`\`\`` }];
+    // Raw JSON to text or GraphQL: the same text, fenced.
+    return [{ from: body.content.from, insert: `\`\`\`${lang}${eol}` }, { from: body.content.to, insert: `${eol}\`\`\`` }];
   }
   if (intent.kind === "composeUrl") {
     // The edited URL's pairs line up, in order, with where they came from: first the URL line's pairs, then the

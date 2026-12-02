@@ -1,7 +1,7 @@
-import { Code2, Plus, X } from "lucide-react";
+import { Check, Code2, Plus, X } from "lucide-react";
 import { Select } from "../../../components/ui/select";
 import type { DocumentController, VisualResult } from "../DocumentController";
-import type { AssertEdit } from "../patches";
+import type { AssertEdit, QueryEdit } from "../patches";
 import type { Assertion, EntryProjection } from "../projection";
 import {
   assertText, CERTIFICATE_ATTRIBUTES, COOKIE_ATTRIBUTES, FILTERS, PREDICATES, QUERIES, VALUE_LABELS,
@@ -67,6 +67,39 @@ function ArgField({ kind, query, text, label, hint, disabled, onChange }: {
   return <SourceField label={label} value={text} placeholder={hint ?? (kind === "integer" ? "0" : "")} disabled={disabled} className="min-w-24 flex-1" onChange={onChange} />;
 }
 
+/** The query, its arguments and filters: the first line of an assertion, and a capture's value (RowsEditor). */
+export function QueryFields({ model, label, disabled, onEdit }: {
+  model: Pick<RowModel, "query" | "queryArgs" | "filters">; label: string; disabled: boolean;
+  onEdit: (edit: QueryEdit) => Promise<VisualResult> | void;
+}) {
+  return (
+    <div className="visual-assert-line">
+      <Select aria-label={`${label} query`} value={model.query} isDisabled={disabled} options={queryOptions} className="font-mono"
+        onChange={(name) => void onEdit({ part: "query", name })} />
+      {(QUERIES[model.query] ?? []).map((kind, at) => (
+        <ArgField key={`${model.query}-${at}`} kind={kind} query={model.query} text={model.queryArgs[at] ?? ""} label={`${label} ${model.query} argument`}
+          hint={ARG_HINTS[model.query]?.[at]} disabled={disabled} onChange={(value) => onEdit({ part: "queryArg", index: at, value })} />
+      ))}
+      {model.filters.map((filter, index) => (
+        <span key={index} className="visual-assert-filter">
+          <Select aria-label={`${label} filter ${index + 1}`} value={filter.name} isDisabled={disabled} options={filterOptions} className="font-mono"
+            onChange={(name) => void onEdit({ part: "filter", filter: index, name })} />
+          {(FILTERS[filter.name] ?? []).map((kind, at) => (
+            <ArgField key={`${filter.name}-${at}`} kind={kind} query="" text={filter.args[at] ?? ""} label={`${label} ${filter.name} argument ${at + 1}`}
+              hint={ARG_HINTS[filter.name]?.[at]} disabled={disabled} onChange={(value) => onEdit({ part: "filterArg", filter: index, index: at, value })} />
+          ))}
+          <button type="button" className="collection-action" aria-label={`Remove filter ${filter.name}`} data-tooltip="Remove filter" disabled={disabled}
+            onClick={() => void onEdit({ part: "removeFilter", filter: index })}>
+            <X size={14} aria-hidden="true" />
+          </button>
+        </span>
+      ))}
+      {!disabled && <Select aria-label={`${label}: add filter`} value={null} placeholder="+ Filter" options={filterOptions} className="visual-assert-add font-mono"
+        onChange={(name) => void onEdit({ part: "addFilter", name })} />}
+    </div>
+  );
+}
+
 /** The pickers and fields of one assertion. Every change goes through `onEdit`, as one part. */
 function AssertFields({ model, label, disabled, onEdit, onEditInRaw }: {
   model: RowModel; label: string; disabled: boolean;
@@ -77,30 +110,7 @@ function AssertFields({ model, label, disabled, onEdit, onEditInRaw }: {
   const valueKind = model.valueKind;
   return (
     <>
-      <div className="visual-assert-line">
-        <Select aria-label={`${label} query`} value={model.query} isDisabled={disabled} options={queryOptions} className="font-mono"
-          onChange={(name) => void onEdit({ part: "query", name })} />
-        {(QUERIES[model.query] ?? []).map((kind, at) => (
-          <ArgField key={`${model.query}-${at}`} kind={kind} query={model.query} text={model.queryArgs[at] ?? ""} label={`${label} ${model.query} argument`}
-            hint={ARG_HINTS[model.query]?.[at]} disabled={disabled} onChange={(value) => onEdit({ part: "queryArg", index: at, value })} />
-        ))}
-        {model.filters.map((filter, index) => (
-          <span key={index} className="visual-assert-filter">
-            <Select aria-label={`${label} filter ${index + 1}`} value={filter.name} isDisabled={disabled} options={filterOptions} className="font-mono"
-              onChange={(name) => void onEdit({ part: "filter", filter: index, name })} />
-            {(FILTERS[filter.name] ?? []).map((kind, at) => (
-              <ArgField key={`${filter.name}-${at}`} kind={kind} query="" text={filter.args[at] ?? ""} label={`${label} ${filter.name} argument ${at + 1}`}
-                hint={ARG_HINTS[filter.name]?.[at]} disabled={disabled} onChange={(value) => onEdit({ part: "filterArg", filter: index, index: at, value })} />
-            ))}
-            <button type="button" className="collection-action" aria-label={`Remove filter ${filter.name}`} data-tooltip="Remove filter" disabled={disabled}
-              onClick={() => void onEdit({ part: "removeFilter", filter: index })}>
-              <X size={14} aria-hidden="true" />
-            </button>
-          </span>
-        ))}
-        {!disabled && <Select aria-label={`${label}: add filter`} value={null} placeholder="+ Filter" options={filterOptions} className="visual-assert-add font-mono"
-          onChange={(name) => void onEdit({ part: "addFilter", name })} />}
-      </div>
+      <QueryFields model={model} label={label} disabled={disabled} onEdit={onEdit} />
       <div className="visual-assert-line">
         <button type="button" className="visual-not font-mono" aria-pressed={model.not} aria-label={`${label}: negate`} data-tooltip={model.not ? "Remove not" : "Negate (not)"}
           disabled={disabled} onClick={() => void onEdit({ part: "not" })}>not</button>
@@ -126,6 +136,17 @@ function AssertFields({ model, label, disabled, onEdit, onEditInRaw }: {
   );
 }
 
+/** A row's pass/fail mark from the last run, when that run reached it and the file hasn't changed since. */
+function Result({ result }: { result?: { success: boolean; message: string | null } }) {
+  if (!result) return null;
+  const text = result.success ? "Passed in the last run" : result.message ?? "Failed in the last run";
+  return (
+    <span role="img" className="visual-assert-result" data-ok={result.success || undefined} aria-label={result.success ? text : `Failed in the last run: ${text}`} data-tooltip={text}>
+      {result.success ? <Check size={14} aria-hidden="true" /> : <X size={14} aria-hidden="true" />}
+    </span>
+  );
+}
+
 const isStatus = (text: string) => !text.trim() || /^(\d{3}|\*)$/.test(text.trim());
 
 /**
@@ -133,8 +154,13 @@ const isStatus = (text: string) => !text.trim() || /^(\d{3}|\*)$/.test(text.trim
  * value (see asserts.ts). Every change rewrites only that part of the line; a disabled line is commented out with
  * `#~ `, like other rows. A disabled line that doesn't read as an assertion shows as text.
  */
-export function AssertsEditor({ document, entry, onEditInRaw }: { document: DocumentController; entry: EntryProjection; onEditInRaw: (from: number, to: number) => void }) {
+export function AssertsEditor({ document, entry, onEditInRaw, results }: {
+  document: DocumentController; entry: EntryProjection; onEditInRaw: (from: number, to: number) => void;
+  /** The last run's results by source line (see runsByEntry); absent with no run, or once the file has changed. */
+  results?: Map<number, { success: boolean; message: string | null }>;
+}) {
   const disabled = !entry.editable;
+  const resultAt = (offset: number) => results?.get(document.state.doc.lineAt(offset).number);
   // The request isn't in the file until it has a URL (see VisualRequestEditor's draft).
   const waiting = !!entry.draft;
   // Writes the placeholder's line; it then shows as an ordinary row, editable, with a new placeholder beneath it.
@@ -145,6 +171,7 @@ export function AssertsEditor({ document, entry, onEditInRaw }: { document: Docu
         <span className="text-xs text-muted">Status</span>
         <SourceField label="Expected status" value={entry.status?.text ?? ""} placeholder="200" disabled={disabled || waiting} valid={isStatus} invalid="Not saved: a status is three digits, or * for any"
           className="w-20 font-mono" onChange={(value) => document.applyVisual({ kind: "status", entry: entry.index, value })} />
+        {entry.status && <Result result={resultAt(entry.status.from)} />}
       </div>
       {entry.asserts.map((row, index) => {
         const model = fromSource(row);
@@ -161,10 +188,13 @@ export function AssertsEditor({ document, entry, onEditInRaw }: { document: Docu
                 onEdit={(edit) => document.applyVisual({ kind: "assert", entry: entry.index, row: index, edit })} />
                 : <span className="visual-readonly visual-input font-mono">{row.text}</span>}
             </div>
-            <button type="button" className="collection-action" aria-label={`Remove ${label.toLowerCase()}`} data-tooltip="Remove assertion" disabled={disabled}
-              onClick={() => void document.applyVisual({ kind: "remove", entry: entry.index, list: "asserts", row: index })}>
-              <X size={14} aria-hidden="true" />
-            </button>
+            <span className="visual-assert-end">
+              {row.enabled && <Result result={resultAt(row.line.from)} />}
+              <button type="button" className="collection-action" aria-label={`Remove ${label.toLowerCase()}`} data-tooltip="Remove assertion" disabled={disabled}
+                onClick={() => void document.applyVisual({ kind: "remove", entry: entry.index, list: "asserts", row: index })}>
+                <X size={14} aria-hidden="true" />
+              </button>
+            </span>
           </div>
         );
       })}

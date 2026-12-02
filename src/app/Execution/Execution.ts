@@ -23,7 +23,7 @@ export interface Timings {
   total: number;
 }
 
-export type FailureKind = "syntax" | "assertion" | "timeout" | "tls" | "connection" | "dns" | "variable" | "runtime" | "engine";
+export type FailureKind = "syntax" | "assertion" | "timeout" | "tls" | "connection" | "dns" | "variable" | "file" | "runtime" | "engine";
 
 export interface RunResult {
   success: boolean;

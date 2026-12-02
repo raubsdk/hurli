@@ -137,17 +137,21 @@ pub async fn run_hurl(
     Ok(result)
 }
 
-/// Deletes run and scratch folders a crash left in `directory` (normally they go when their run is released or the
-/// app exits). They can hold response bodies and environment secrets. Only folders untouched for `age` go, so another
-/// Hurli window's live runs stay. ponytail: one day; lower it if leftovers matter sooner.
-pub fn sweep_stale(directory: &Path, age: std::time::Duration) -> usize {
+/// The temp-folder names of runs (`run_snapshot`) and untitled requests' scratch folders (`run_hurl`).
+pub const RUN_FOLDERS: &[&str] = &["hurli-run-", "hurli-scratch-"];
+
+/// Deletes folders a crash left in `directory` whose names start with one of `prefixes`: run and scratch folders
+/// (normally they go when their run is released or the app exits; they can hold response bodies and environment
+/// secrets) and delete backups (`documents::sweep_deleted`). Only folders untouched for `age` go, so another Hurli
+/// window's live runs and undos stay. ponytail: one day; lower it if leftovers matter sooner.
+pub fn sweep_stale(directory: &Path, prefixes: &[&str], age: std::time::Duration) -> usize {
     let Ok(entries) = std::fs::read_dir(directory) else { return 0 };
     entries
         .flatten()
         .filter(|entry| {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            (name.starts_with("hurli-run-") || name.starts_with("hurli-scratch-"))
+            prefixes.iter().any(|prefix| name.starts_with(prefix))
                 && entry.file_type().is_ok_and(|kind| kind.is_dir())
                 && entry.metadata().and_then(|metadata| metadata.modified()).is_ok_and(|modified| modified.elapsed().is_ok_and(|elapsed| elapsed >= age))
         })
@@ -441,10 +445,39 @@ pub mod tests {
         for name in ["hurli-run-old", "hurli-scratch-old", "other-run-old"] {
             std::fs::File::open(directory.path().join(name)).unwrap().set_modified(old).unwrap();
         }
-        assert_eq!(sweep_stale(directory.path(), Duration::from_secs(24 * 3600)), 2);
+        assert_eq!(sweep_stale(directory.path(), RUN_FOLDERS, Duration::from_secs(24 * 3600)), 2);
         let mut left: Vec<_> = std::fs::read_dir(directory.path()).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["hurli-run-file", "hurli-run-new", "other-run-old"]);
+    }
+
+    /// The referenced-file contract: Hurl (with `--file-root` set to the request's folder) sends files from that folder
+    /// and below, and refuses `..`, absolute paths, symlinks and templated paths that lead out of it, before sending
+    /// anything. Nothing listens on port 1, so a file it accepts fails as a connection error instead.
+    #[tokio::test]
+    pub async fn sends_only_files_inside_the_request_folder() {
+        let temporary = tempfile::tempdir().unwrap();
+        let base = temporary.path().canonicalize().unwrap();
+        let folder = base.join("collection");
+        std::fs::create_dir_all(folder.join("data")).unwrap();
+        std::fs::write(base.join("outside.txt"), "secret").unwrap();
+        std::fs::write(folder.join("data/inside.txt"), "ok").unwrap();
+        let outside = base.join("outside.txt");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, folder.join("link.txt")).unwrap();
+        let (_sender, mut cancel) = watch::channel(false);
+        let mut cases = vec![
+            ("file,data/inside.txt;".to_string(), "connection"),
+            ("file,../outside.txt;".to_string(), "file"),
+            (format!("file,{};", outside.display()), "file"),
+            ("[Multipart]\npart: file,../outside.txt;".to_string(), "file"),
+        ];
+        if cfg!(unix) { cases.push(("file,link.txt;".to_string(), "file")); }
+        for (body, expected) in cases {
+            let source = format!("POST http://127.0.0.1:1/\n{body}\n");
+            let (result, _folder) = run_snapshot(&folder, &source, None, None, &mut cancel).await.unwrap();
+            assert_eq!(result.failure.map(|failure| failure.kind), Some(expected), "{body}");
+        }
     }
 
     /// "Run only this request": entry 2 of 3 alone, reported under its own index.

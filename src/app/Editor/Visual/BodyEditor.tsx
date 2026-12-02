@@ -12,9 +12,10 @@ import { unfinishedTemplate } from "../patches";
 import { templateCompletion } from "../variables";
 import { VariablesContext } from "./VariableInput";
 import { RowsEditor } from "./RowsEditor";
+import { useKept, type CardView } from "./EntryCard";
 import type { EntryProjection } from "../projection";
 
-type BodyType = "none" | "json" | "text" | "form" | "multipart";
+type BodyType = "none" | "json" | "graphql" | "text" | "form" | "multipart";
 
 /** Raw JSON as Hurl reads it: templates may stand in for values, so they're swapped for a number before parsing. */
 function isJson(text: string): boolean {
@@ -26,20 +27,29 @@ function isJson(text: string): boolean {
   }
 }
 
+/** A GraphQL body's `variables { … }` block (Hurl's, after the query) must be JSON, or the file doesn't parse. */
+const unfinishedVariables = (text: string) => {
+  const variables = /^variables\s*(\{[\s\S]*)$/m.exec(text)?.[1];
+  return variables !== undefined && !isJson(variables);
+};
+
+/** The fence word each text body type writes. */
+const FENCE: Partial<Record<BodyType, string>> = { json: "json", graphql: "graphql", text: "" };
+
 /**
  * A request's body. New bodies are fenced (```json or ```), so every keystroke is safe to write: fenced text never
  * breaks the grammar. An existing raw JSON body is written only while it parses (otherwise the text waits, marked
  * unfinished), so a half-typed object can't turn the request into a syntax error. Other kinds show read-only.
  */
-export function BodyEditor({ document, entry, onEditInRaw }: { document: DocumentController; entry: EntryProjection; onEditInRaw: () => void }) {
+export function BodyEditor({ document, entry, onEditInRaw, view }: { document: DocumentController; entry: EntryProjection; onEditInRaw: () => void; view?: CardView }) {
   const body = entry.body;
   const disabled = !entry.editable || !!entry.draft;
   // At most one kind of body is offered at a time: a text body, a [Form], or a [Multipart] section.
   const section: BodyType | null = entry.formSection ? "form" : entry.multipartSection ? "multipart" : null;
   const form = !!section;
-  const shown: BodyType = section ?? (!body ? "none" : body.kind === "json" || body.lang === "json" ? "json" : "text");
+  const shown: BodyType = section ?? (!body ? "none" : body.kind === "json" || body.lang === "json" ? "json" : body.lang === "graphql" ? "graphql" : "text");
   // With no body, the chosen type waits locally until something is typed (or a form field is added).
-  const [chosen, setChosen] = useState<BodyType>("none");
+  const [chosen, setChosen] = useKept<BodyType>(view, "body type", "none");
   const type = body || form ? shown : chosen;
   const value = body?.content.text ?? "";
   const [unfinished, setUnfinished] = useState<string | null>(null);
@@ -55,13 +65,14 @@ export function BodyEditor({ document, entry, onEditInRaw }: { document: Documen
   const write = (next: string) => {
     if (unfinishedTemplate(next)) return setUnfinished("Unfinished {{template}}, not saved yet");
     if (body?.kind === "json" && !isJson(next)) return setUnfinished("Unfinished JSON, not saved yet");
+    if (type === "graphql" && unfinishedVariables(next)) return setUnfinished("Unfinished GraphQL variables, not saved yet");
     setUnfinished(null);
-    void document.applyVisual({ kind: "body", entry: entry.index, value: next, lang: type === "json" ? "json" : "" });
+    void document.applyVisual({ kind: "body", entry: entry.index, value: next, lang: FENCE[type] ?? "" });
   };
   // A form and a text body don't mix: with one present, switching to the other goes through None.
   const options = [
     { value: "none", label: "None" },
-    ...(form ? [] : [{ value: "json", label: "JSON" }, { value: "text", label: body?.kind === "fenced" && body.lang && body.lang !== "json" ? `Text (${body.lang})` : "Text" }]),
+    ...(form ? [] : [{ value: "json", label: "JSON" }, { value: "graphql", label: "GraphQL" }, { value: "text", label: body?.kind === "fenced" && body.lang && body.lang !== "json" && body.lang !== "graphql" ? `Text (${body.lang})` : "Text" }]),
     ...(body || section === "multipart" ? [] : [{ value: "form", label: "Form" }]),
     ...(body || section === "form" ? [] : [{ value: "multipart", label: "Multipart" }]),
   ];
@@ -71,16 +82,16 @@ export function BodyEditor({ document, entry, onEditInRaw }: { document: Documen
         <Select aria-label={`Request ${entry.index + 1} body type`} value={type} isDisabled={disabled} options={options as { value: BodyType; label: string }[]}
           onChange={(next) => {
             if (next === section) return;
-            if (body || form) void document.applyVisual({ kind: "bodyType", entry: entry.index, type: next as "none" | "json" | "text" });
+            if (body || form) void document.applyVisual({ kind: "bodyType", entry: entry.index, type: next as "none" | "json" | "graphql" | "text" });
             else setChosen(next);
           }} />
         {unfinished && <span role="status" className="text-xs text-muted">{unfinished}</span>}
       </div>
-      {type === "form" && <RowsEditor document={document} entry={entry} list="form" />}
-      {type === "multipart" && <RowsEditor document={document} entry={entry} list="multipart" />}
-      {(type === "json" || type === "text") && (
+      {type === "form" && <RowsEditor view={view} document={document} entry={entry} list="form" />}
+      {type === "multipart" && <RowsEditor view={view} document={document} entry={entry} list="multipart" />}
+      {(type === "json" || type === "graphql" || type === "text") && (
         <CodeField key={`${type}-${disabled}`} label={`Request ${entry.index + 1} body`} value={value} json={type === "json"} disabled={disabled}
-          placeholder={type === "json" ? '{\n  "name": "{{name}}"\n}' : "Request body"} onChange={write} onSynced={() => setUnfinished(null)}
+          placeholder={type === "json" ? '{\n  "name": "{{name}}"\n}' : type === "graphql" ? 'query {\n  user(id: "{{id}}") { name }\n}' : "Request body"} onChange={write} onSynced={() => setUnfinished(null)}
           onHistory={(direction) => document.history(direction)} />
       )}
     </div>

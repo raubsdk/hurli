@@ -35,6 +35,10 @@ export function describe(record: RunRecord): Description | null {
       const name = /you must set the variable (\S+)/.exec(result.diagnostics)?.[1];
       return { icon: icon(CircleAlert), title: "Missing variable", detail: `${name ? `{{${name}}}` : "A variable"} has no value${at}. Choose an environment that sets it, or capture it in an earlier request.${earlier}`, failed: true };
     }
+    case "file": {
+      const path = /unauthorized access to file (.+), check --file-root option/.exec(result.diagnostics)?.[1];
+      return { icon: icon(ShieldAlert), title: "File outside this request’s folder", detail: `${path ? `“${path}”` : "A file"}${at} isn’t in the folder this request is in, or below it, so Hurl won’t send it. Move the file there.${earlier}`, failed: true };
+    }
     case "runtime": return { icon: icon(CircleAlert), title: "Request failed", detail: `Hurl stopped${at}. The details below say why.${earlier}`, failed: true };
     case "engine": return { icon: icon(CircleAlert), title: "Hurl error", detail: `Hurl exited unexpectedly${result.exitCode !== null ? ` (exit ${result.exitCode})` : ""}. The details below say why.`, failed: true };
   }

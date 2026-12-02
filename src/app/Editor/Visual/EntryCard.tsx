@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type SetStateAction } from "react";
 import { ArrowDownToLine, ChevronRight, Code2, Eye, EyeOff, LoaderCircle, Play, Trash2 } from "lucide-react";
 import { useWorkbench } from "@artisansdk/workbench/react";
 import { Button as AriaButton, Tab, TabList, TabPanel, Tabs, type Key } from "react-aria-components";
@@ -15,7 +15,21 @@ import { authOf } from "../auth";
 import { SourceField } from "./SourceField";
 import type { EntryRun } from "./runs";
 
-export interface CardView { expanded: boolean; tab: Key }
+export interface CardView { expanded: boolean; tab: Key; kept: Record<string, unknown> }
+
+/**
+ * useState for what a card's editors hold before it is in the file (a half-typed new row, a chosen body type). It is
+ * kept in the card's CardView too, so a card that scrolls out of the mounted range comes back with it.
+ */
+export function useKept<T>(view: CardView | undefined, key: string, initial: T) {
+  const [value, setValue] = useState<T>(() => (view && key in view.kept ? view.kept[key] as T : initial));
+  const set = (next: SetStateAction<T>) => setValue((current) => {
+    const value = typeof next === "function" ? (next as (current: T) => T)(current) : next;
+    if (view) view.kept[key] = value;
+    return value;
+  });
+  return [value, set] as const;
+}
 
 const methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
@@ -149,12 +163,12 @@ export function EntryCard({ document, entry, problem, onEditInRaw, isNew = false
                 <Tab id="captures" className="response-tab">Captures{entry.captures.length ? ` (${entry.captures.length})` : ""}</Tab>
                 <Tab id="asserts" className="response-tab">Asserts{entry.asserts.length ? ` (${entry.asserts.length})` : ""}</Tab>
               </TabList>
-              <TabPanel id="headers" className="mt-2"><RowsEditor document={document} entry={entry} list="headers" /></TabPanel>
-              <TabPanel id="params" className="mt-2"><RowsEditor document={document} entry={entry} list="params" /></TabPanel>
+              <TabPanel id="headers" className="mt-2"><RowsEditor view={view} document={document} entry={entry} list="headers" /></TabPanel>
+              <TabPanel id="params" className="mt-2"><RowsEditor view={view} document={document} entry={entry} list="params" /></TabPanel>
               <TabPanel id="auth" className="mt-2"><AuthEditor document={document} entry={entry} onEditInRaw={onEditInRaw} /></TabPanel>
-              <TabPanel id="body" className="mt-2"><BodyEditor document={document} entry={entry} onEditInRaw={() => onEditInRaw(entry.body?.span.from ?? (entry.formSection ?? entry.multipartSection)?.from ?? entry.bodyInsert, entry.body?.span.to ?? (entry.formSection ?? entry.multipartSection)?.to ?? entry.bodyInsert)} /></TabPanel>
-              <TabPanel id="captures" className="mt-2"><RowsEditor document={document} entry={entry} list="captures" /></TabPanel>
-              <TabPanel id="asserts" className="mt-2"><AssertsEditor document={document} entry={entry} onEditInRaw={onEditInRaw} /></TabPanel>
+              <TabPanel id="body" className="mt-2"><BodyEditor view={view} document={document} entry={entry} onEditInRaw={() => onEditInRaw(entry.body?.span.from ?? (entry.formSection ?? entry.multipartSection)?.from ?? entry.bodyInsert, entry.body?.span.to ?? (entry.formSection ?? entry.multipartSection)?.to ?? entry.bodyInsert)} /></TabPanel>
+              <TabPanel id="captures" className="mt-2"><RowsEditor view={view} document={document} entry={entry} list="captures" /></TabPanel>
+              <TabPanel id="asserts" className="mt-2"><AssertsEditor document={document} entry={entry} onEditInRaw={onEditInRaw} results={run && run !== "not-run" && !run.stale ? run.asserts : undefined} /></TabPanel>
             </Tabs>
             {inRun && <p role="status" className="entry-run-details flex items-center gap-2 text-xs text-muted"><LoaderCircle size={12} aria-hidden="true" className="motion-safe:animate-spin" /> Running…</p>}
             {!inRun && run && <LastRun run={run} index={entry.index} onShowResponse={() => onShowResponse?.()} />}

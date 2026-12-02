@@ -21,7 +21,7 @@ pub struct RunResult {
 /// A failed run's cause, from the engine's exit code and the curl error code in its diagnostics.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Failure {
-    /// syntax, assertion, timeout, tls, connection, dns, runtime or engine.
+    /// syntax, assertion, timeout, tls, connection, dns, variable, file, runtime or engine.
     pub kind: &'static str,
     /// The source line Hurl points at, when it names one.
     pub line: Option<usize>,
@@ -45,6 +45,9 @@ pub fn classify(formatter: bool, code: Option<i32>, diagnostics: &str) -> Option
         (false, Some(4)) => "assertion",
         // "error: Undefined variable … you must set the variable name": no environment or capture gives it a value.
         (false, Some(3)) if diagnostics.lines().any(|text| text.trim_start().starts_with("error: Undefined variable")) => "variable",
+        // "error: Unauthorized file access": a body or multipart file outside --file-root (the request's own folder).
+        // Hurl refuses `..`, absolute paths, symlinks and templated paths that lead out of it.
+        (false, Some(3)) if diagnostics.lines().any(|text| text.trim_start().starts_with("error: Unauthorized file access")) => "file",
         (false, Some(3)) => match curl {
             Some(28) => "timeout",
             Some(5 | 6) => "dns",
@@ -225,6 +228,8 @@ pub mod tests {
     pub fn classifies_failures_from_exit_codes_and_curl_codes() {
         let undefined = "error: Undefined variable\n  --> -:1:26\n   |\n 1 | GET http://a/{{nope}}\n   |                          ^^^^ you must set the variable nope\n";
         assert_eq!(classify(false, Some(3), undefined).map(|failure| (failure.kind, failure.line)), Some(("variable", Some(1))));
+        let unauthorized = "error: Unauthorized file access\n  --> -:2:6\n   |\n 2 | file,../a.txt;\n   |      ^^^^^^^^ unauthorized access to file ../a.txt, check --file-root option\n";
+        assert_eq!(classify(false, Some(3), unauthorized).map(|failure| (failure.kind, failure.line)), Some(("file", Some(2))));
         // Diagnostics as Hurl 8.1.0 prints them, written inline.
         let curl = |line: usize, code: u32, message: &str| format!("error: HTTP connection\n  --> -:{line}:5\n   |\n {line} | GET http://127.0.0.1/\n   |     ^^^^ ({code}) {message}\n   |\n");
         assert_eq!(classify(false, Some(0), ""), None);

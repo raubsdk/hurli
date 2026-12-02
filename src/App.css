@@ -297,7 +297,11 @@ span.http-method, .http-method .select-trigger > :not(svg), .select-item.http-me
 .visual-body .cm-placeholder { color: var(--muted); }
 .visual-asserts { display: flex; flex-direction: column; gap: 8px; }
 .visual-assert { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; align-items: start; padding-top: 8px; border-top: 1px solid var(--border); }
-.visual-assert > .visual-toggle, .visual-assert > .collection-action { margin-top: 7px; }
+.visual-assert > .visual-toggle, .visual-assert > .visual-assert-end { margin-top: 7px; }
+.visual-assert-end { display: flex; align-items: center; gap: 2px; }
+.visual-assert-result { display: inline-flex; color: var(--destructive); }
+.visual-assert-result[data-ok] { color: var(--color-emerald-700); }
+:root[data-theme="dark"] .visual-assert-result[data-ok] { color: var(--color-emerald-400); }
 .visual-assert-fields { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .visual-assert-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .visual-assert-filter { display: inline-flex; align-items: center; gap: 4px; padding-left: 6px; border-left: 1px solid var(--border); }

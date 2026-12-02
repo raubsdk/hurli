@@ -23,9 +23,9 @@ Inside the card, the method and URL are at the top. The URL includes the enabled
 
 - **Headers**, **Params**: rows you can add, edit, remove, or turn off. A row that's off is kept in the file as a `#~` comment, so turning it back on restores it exactly.
 - **Auth**: None, Basic, Bearer token, API key, Digest, NTLM or Negotiate. A password or token typed in as is (not a `{{variable}}`) gets a warning mark, and saving the file asks first.
-- **Body**: None, JSON, Text, Form or Multipart.
-- **Captures**: values to take from the response for later requests, such as `token: jsonpath "$.token"`.
-- **Asserts**: the expected status, and assertions built from pickers for every Hurl query, filter and predicate.
+- **Body**: None, JSON, GraphQL, Text, Form or Multipart. A GraphQL body is a query, optionally followed by a `variables { … }` block of JSON.
+- **Captures**: values to take from the response for later requests, such as `token: jsonpath "$.token"`. Type a new one as text; once added, its query and filters use the same pickers as assertions.
+- **Asserts**: the expected status, and assertions built from pickers for every Hurl query, filter and predicate. After a run, each one is marked passed or failed.
 
 Typing `{{` in any field offers the names you can use: the selected environment's variables and secrets, values captured by earlier requests, and Hurl's `newUuid` and `newDate`.
 

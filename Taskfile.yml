@@ -113,13 +113,14 @@ tasks:
       - bash scripts/sidecars.sh {{.TRIPLE}}
       - docker build -q --platform linux/{{.ARCH}} -t hurli-linux-{{.ARCH}} -f scripts/linux.Dockerfile scripts
       # Named volumes keep each arch's node_modules and target apart from each other and from macOS.
+      # The target volume outlives builds, so clear its bundle folder or older versions' packages get uploaded too.
       - >-
         docker run --rm --platform linux/{{.ARCH}} -v "$PWD:/src"
         -v hurli-linux-{{.ARCH}}-node_modules:/src/node_modules
         -v hurli-linux-{{.ARCH}}-target:/src/src-tauri/target
         -v hurli-linux-cargo:/root/.cargo/registry
         -v "$PWD/src-tauri/target/linux-bundle/{{.ARCH}}:/out"
-        hurli-linux-{{.ARCH}} bash -c 'bun install --frozen-lockfile && bun tauri build --bundles deb,rpm,appimage
+        hurli-linux-{{.ARCH}} bash -c 'rm -rf src-tauri/target/release/bundle && bun install --frozen-lockfile && bun tauri build --bundles deb,rpm,appimage
         && rm -rf /out/* && cp src-tauri/target/release/bundle/{deb/*.deb,rpm/*.rpm,appimage/*.AppImage} /out/'
 
   build:all:

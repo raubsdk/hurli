@@ -3,6 +3,7 @@ import type { Extension } from "@codemirror/state";
 import { json } from "@codemirror/lang-json";
 import { html } from "@codemirror/lang-html";
 import { xml } from "@codemirror/lang-xml";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { ImagePreview } from "./ImagePreview";
 
 export type BodyFormat = "rendered" | "pretty" | "raw";
@@ -91,9 +92,34 @@ export class HtmlRenderer extends ResponseRenderer {
   }
 
   render(source: string) {
-    // sandbox="": no scripts, forms, popups or same-origin access to Hurli. inertHtml stops the network loads and
-    // in-frame navigation the sandbox still allows.
-    return <iframe title="Rendered HTML response" sandbox="" srcDoc={inertHtml(source)} className="response-html" />;
+    // No scripts, forms or popups. allow-same-origin only lets Hurli listen for link clicks in the frame; with scripts
+    // blocked the page itself can't use it. inertHtml stops the network loads and in-frame navigation the sandbox allows.
+    return <iframe title="Rendered HTML response" sandbox="allow-same-origin" srcDoc={inertHtml(source)} className="response-html" onLoad={(event) => openLinksInBrowser(event.currentTarget)} />;
+  }
+}
+
+/** A click on a link in rendered HTML opens it in the default browser instead of the refused popup. */
+function openLinksInBrowser(frame: HTMLIFrameElement) {
+  frame.contentDocument?.addEventListener("click", (event) => {
+    if (!(event.target as Element | null)?.closest?.("a[href], area[href]")) return;
+    event.preventDefault();
+    const url = externalLink(event.target);
+    if (url) void openUrl(url);
+  });
+}
+
+/**
+ * The address a click in rendered HTML opens: absolute http(s) links only. ponytail: a relative link has no page to
+ * resolve against (the response's URL isn't passed to renderers), so it does nothing; pass the URL in if that matters.
+ */
+export function externalLink(target: EventTarget | null): string | null {
+  const href = (target as Element | null)?.closest?.("a[href], area[href]")?.getAttribute("href")?.trim();
+  if (!href) return null;
+  try {
+    const url = new URL(href);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
   }
 }
 

@@ -34,7 +34,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             window_geometry::install(_app.handle())?;
             // Run folders a crash left behind (see execution::sweep_stale), off the startup path.
-            std::thread::spawn(|| execution::sweep_stale(&std::env::temp_dir(), std::time::Duration::from_secs(24 * 3600)));
+            std::thread::spawn(|| execution::sweep_stale(&std::env::temp_dir(), execution::RUN_FOLDERS, std::time::Duration::from_secs(24 * 3600)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

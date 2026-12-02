@@ -241,8 +241,16 @@ pub async fn scan_collection(app: tauri::AppHandle, root: String, prefetch: Opti
     let tree = tauri::async_runtime::spawn_blocking(move || scan(&path)).await.map_err(|e| e.to_string())??;
     if prefetch == Some(true) {
         self::prefetch(&tree);
+        let folders: Vec<PathBuf> = tree.keys().map(PathBuf::from).collect();
+        std::thread::spawn(move || sweep_deleted(&folders));
     }
     Ok(tree)
+}
+
+/// Deletes `.hurli-deleted-*` backups a crash left in the collection's folders. Normally a backup goes when its undo
+/// period ends or the app exits; one left untouched for a day is past any undo, in this window or another.
+pub fn sweep_deleted(folders: &[PathBuf]) -> usize {
+    folders.iter().map(|folder| crate::execution::sweep_stale(folder, &[".hurli-deleted-"], std::time::Duration::from_secs(24 * 3600))).sum()
 }
 
 /// Create an empty folder without replacing an existing file or folder.
@@ -301,6 +309,15 @@ pub fn move_document(app: tauri::AppHandle, runner: tauri::State<'_, crate::exec
 
 /// Never replaces the destination. Files link first, which refuses collisions atomically and preserves bytes.
 pub fn relocate(source: &Path, destination: &Path) -> Result<(), String> {
+    if case_only(source, destination) {
+        // On a case-insensitive disk the new name "exists" because it is the same entry, so the checks below would
+        // refuse it. Only an entry the folder lists under exactly the new name (a case-sensitive disk) is another file.
+        let name = destination.file_name();
+        let taken = fs::read_dir(destination.parent().ok_or("Missing parent folder")?).map_err(|e| e.to_string())?.flatten().any(|entry| Some(entry.file_name().as_os_str()) == name);
+        if taken { return Err("A file or folder with that name already exists there.".into()); }
+        // ponytail: check-then-rename, like folders below.
+        return fs::rename(source, destination).map_err(|e| format!("Could not rename: {e}"));
+    }
     if source.is_dir() {
         // ponytail: check-then-rename. A folder created at the destination in that gap is replaced only if it is
         // empty (POSIX rename). Use renameat2(RENAME_NOREPLACE) / renamex_np(RENAME_EXCL) if that ever matters.
@@ -313,6 +330,12 @@ pub fn relocate(source: &Path, destination: &Path) -> Result<(), String> {
         return Err(format!("Could not remove the original file: {error}"));
     }
     Ok(())
+}
+
+/// The same folder and a name that differs only in letter case.
+fn case_only(source: &Path, destination: &Path) -> bool {
+    let (Some(from), Some(to)) = (source.file_name(), destination.file_name()) else { return false };
+    source.parent() == destination.parent() && from != to && from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase()
 }
 
 /// Recoverable deletions owned by this app session. Each backup is a hidden folder beside the original holding the
@@ -535,5 +558,47 @@ pub mod tests {
         assert!(moved.join("users/get.hurl").is_file());
         backup.close().unwrap();
         assert!(moved.join("users/get.hurl").is_file());
+    }
+
+    /// A rename that changes only letter case works whether the disk ignores case or not, and never replaces a
+    /// different file that a case-sensitive disk lists under the new name.
+    #[test]
+    pub fn renames_by_letter_case() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        fs::write(root.join("get.hurl"), "GET http://localhost").unwrap();
+        relocate(&root.join("get.hurl"), &root.join("Get.hurl")).unwrap();
+        let names: Vec<_> = fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        assert_eq!(names, ["Get.hurl"]);
+        assert_eq!(fs::read_to_string(root.join("Get.hurl")).unwrap(), "GET http://localhost");
+        fs::create_dir(root.join("api")).unwrap();
+        relocate(&root.join("api"), &root.join("API")).unwrap();
+        assert!(fs::read_dir(&root).unwrap().any(|entry| entry.unwrap().file_name() == "API"));
+        // A case-sensitive disk can hold both names; the other file must survive.
+        if fs::write(root.join("GET.hurl"), "other").is_ok() && fs::read_dir(&root).unwrap().count() == 3 {
+            assert!(relocate(&root.join("Get.hurl"), &root.join("GET.hurl")).unwrap_err().contains("already exists"));
+            assert_eq!(fs::read_to_string(root.join("GET.hurl")).unwrap(), "other");
+        }
+    }
+
+    /// Delete backups a crash left behind go once a day old; a fresh one (a live undo) and other hidden folders stay.
+    #[test]
+    pub fn sweeps_stale_delete_backups() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().to_path_buf();
+        fs::create_dir(root.join("api")).unwrap();
+        for folder in [".hurli-deleted-old", "api/.hurli-deleted-old", ".hurli-deleted-new", ".git"] {
+            fs::create_dir(root.join(folder)).unwrap();
+            fs::write(root.join(folder).join("get.hurl"), "x").unwrap();
+        }
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 3600);
+        for folder in [".hurli-deleted-old", "api/.hurli-deleted-old", ".git"] {
+            fs::File::open(root.join(folder)).unwrap().set_modified(old).unwrap();
+        }
+        let folders: Vec<PathBuf> = scan(&root).unwrap().keys().map(PathBuf::from).collect();
+        assert_eq!(sweep_deleted(&folders), 2);
+        assert!(root.join(".hurli-deleted-new/get.hurl").is_file());
+        assert!(root.join(".git/get.hurl").is_file());
+        assert!(!root.join("api/.hurli-deleted-old").exists());
     }
 }

@@ -50,7 +50,7 @@ export function VisualRequestEditor({ document, onEditInRaw }: { document: Docum
     },
   });
   const views = useRef(new Map<number, CardView>());
-  const viewOf = (index: number) => views.current.get(index) ?? views.current.set(index, { expanded: true, tab: "headers" }).get(index)!;
+  const viewOf = (index: number) => views.current.get(index) ?? views.current.set(index, { expanded: true, tab: "headers", kept: {} }).get(index)!;
   const addRequest = () => {
     const before = projection?.entries?.length ?? 0;
     void document.applyVisual({ kind: "addEntry", method: "GET", url: "https://example.com" }).then((result) => { if (result === "applied") setAdded(before); });

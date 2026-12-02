@@ -15,9 +15,11 @@ test("each card gets its own run: captures, the failure Hurl reported by line, a
     ],
   };
   const runs = runsByEntry(result, false);
-  expect(runs.get(0)).toEqual({ status: 200, time: 5, captures: [{ name: "csrf", value: "abc123" }], failed: [], error: null, ok: true, stale: false });
+  expect(runs.get(0)).toEqual({ status: 200, time: 5, captures: [{ name: "csrf", value: "abc123" }], failed: [], asserts: new Map([[2, { success: true, message: null, line: 2 }]]), error: null, ok: true, stale: false });
   expect(runs.get(1)).toMatchObject({ ok: false, error: "Invalid JSON" });
   expect(runs.has(2)).toBe(false);
   const asserting: RunResult = { ...result, failure: { kind: "assertion", line: 7 }, entries: [{ ...result.entries[1], index: 1, line: 6, asserts: [{ success: false, message: "status 500", line: 7 }] }] };
   expect(runsByEntry(asserting, true).get(0)).toMatchObject({ ok: false, failed: ["status 500"], error: null, stale: true });
+  // Each assertion row finds its own result by source line.
+  expect(runsByEntry(asserting, true).get(0)?.asserts.get(7)).toMatchObject({ success: false, message: "status 500" });
 });
