@@ -777,6 +777,12 @@ describe("parse paths", () => {
     const source = "POST http://a/xml\n<root>\n    <cpu>\n        PCI slots\n    </cpu>\n</root>\nHTTP 200\n\nGET http://a/next\n";
     const entries = (await new HurlParser().project(source))!;
     expect(entries.map((entry) => [entry.method.text, entry.editable])).toEqual([["POST", true], ["GET", true]]);
+    // A syntax error in another request doesn't change that; it makes only its own request read-only.
+    const broken = (await new HurlParser().project(`${source}HTTP ?01\n`))!;
+    expect(broken.map((entry) => [entry.method.text, entry.editable])).toEqual([["POST", true], ["GET", false]]);
+    // A body the error itself cut short isn't trusted: its request is read-only, and its lines split as before.
+    const unclosed = (await new HurlParser().project("POST http://a/xml\n<root>\n    PCI slots\nHTTP 200\n"))!;
+    expect(unclosed.map((entry) => [entry.method.text, entry.editable])).toEqual([["POST", false], ["PCI", true]]);
   });
 
   test("incremental re-parses project like a fresh parse", async () => {

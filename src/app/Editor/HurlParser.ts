@@ -62,9 +62,11 @@ export class HurlParser {
     const instance = await this.load();
     const whole = this.treeFor(instance, source);
     if (!whole) return null;
-    // Indented body text can read like a request line ("    PCI slots" in an XML body). In a clean parse, a line
-    // inside a body the grammar read isn't a request. ponytail: a file with an error elsewhere still splits there.
-    const bodies = whole.rootNode.hasError ? [] : whole.rootNode.descendantsOfType("body").filter((node) => !!node);
+    // Indented body text can read like a request line ("    PCI slots" in an XML body), so a line inside a body the
+    // grammar read isn't a request. Even with a syntax error elsewhere, a body with no error inside it is a whole,
+    // balanced JSON or XML value; one the error cut short (an unclosed tag) has one inside and isn't trusted.
+    // ponytail: so in that broken request, an indented line that reads like a request still becomes its own card.
+    const bodies = whole.rootNode.descendantsOfType("body").filter((node) => !!node && !node.hasError);
     const starts = requestStarts(source).filter((at) => !bodies.some((body) => at > body!.startIndex && at < body!.endIndex));
     const bounds = [0, ...starts.filter((start) => start > 0), source.length];
     const entries: EntryProjection[] = [];
