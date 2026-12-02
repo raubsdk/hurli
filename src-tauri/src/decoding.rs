@@ -19,8 +19,7 @@ pub fn decoder<'a>(source: impl Read + 'a, encoding: &str) -> Result<Box<dyn Rea
             "gzip" | "x-gzip" => Box::new(flate2::read::MultiGzDecoder::new(reader)),
             "deflate" => deflate(reader)?,
             "br" => Box::new(brotli_decompressor::Decompressor::new(reader, 64 * 1024)),
-            // ponytail: one zstd frame; concatenated frames (rare over HTTP) stop after the first.
-            "zstd" => Box::new(ruzstd::decoding::StreamingDecoder::new(reader).map_err(|e| format!("Not valid zstd: {e}"))?),
+            "zstd" => Box::new(Zstd { source: BufReader::new(reader), frame: ruzstd::decoding::FrameDecoder::new() }),
             other => return Err(format!("Hurli can’t decode “{other}” bodies.")),
         };
     }
@@ -33,6 +32,38 @@ fn deflate<'a>(reader: Box<dyn Read + 'a>) -> Result<Box<dyn Read + 'a>, String>
     let start = reader.fill_buf().map_err(|e| e.to_string())?;
     let zlib = start.len() >= 2 && start[0] & 0x0f == 8 && (u16::from(start[0]) << 8 | u16::from(start[1])) % 31 == 0;
     Ok(if zlib { Box::new(flate2::read::ZlibDecoder::new(reader)) } else { Box::new(flate2::read::DeflateDecoder::new(reader)) })
+}
+
+/// zstd: frames back to back, any of them skippable (metadata). ruzstd's StreamingDecoder reads one frame, so this
+/// starts the next whenever one ends and input remains, and skips skippable frames.
+struct Zstd<R: BufRead> {
+    source: R,
+    frame: ruzstd::decoding::FrameDecoder,
+}
+
+impl<R: BufRead> Read for Zstd<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        use ruzstd::decoding::errors::{FrameDecoderError, ReadFrameHeaderError};
+        loop {
+            // A frame in progress (or finished with output left): decode until there's something to hand over.
+            if self.frame.can_collect() > 0 || !self.frame.is_finished() {
+                while self.frame.can_collect() == 0 && !self.frame.is_finished() {
+                    self.frame.decode_blocks(&mut self.source, ruzstd::decoding::BlockDecodingStrategy::UptoBlocks(1)).map_err(io::Error::other)?;
+                }
+                return self.frame.read(buf);
+            }
+            if self.source.fill_buf()?.is_empty() {
+                return Ok(0);
+            }
+            match self.frame.init(&mut self.source) {
+                Ok(()) => {}
+                Err(FrameDecoderError::ReadFrameHeaderError(ReadFrameHeaderError::SkipFrame { length, .. })) => {
+                    io::copy(&mut (&mut self.source).take(length.into()), &mut io::sink())?;
+                }
+                Err(e) => return Err(io::Error::other(format!("Not valid zstd: {e}"))),
+            }
+        }
+    }
 }
 
 /// Decodes the file `source` into `destination`, stopping after `limit` bytes. Returns the bytes written and whether
@@ -83,13 +114,21 @@ mod tests {
         zlib.write_all(TEXT).unwrap();
         let mut raw = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
         raw.write_all(TEXT).unwrap();
-        let zstd = ruzstd::encoding::compress_to_vec(TEXT, ruzstd::encoding::CompressionLevel::Fastest);
+        let zstd = |bytes: &[u8]| ruzstd::encoding::compress_to_vec(bytes, ruzstd::encoding::CompressionLevel::Fastest);
         assert_eq!(decode(&gzip(TEXT), "gzip").unwrap(), TEXT);
         assert_eq!(decode(&gzip(TEXT), " X-GZIP ").unwrap(), TEXT);
         assert_eq!(decode(&zlib.finish().unwrap(), "deflate").unwrap(), TEXT);
         assert_eq!(decode(&raw.finish().unwrap(), "deflate").unwrap(), TEXT);
         assert_eq!(decode(&brotli(TEXT), "br").unwrap(), TEXT);
-        assert_eq!(decode(&zstd, "zstd").unwrap(), TEXT);
+        assert_eq!(decode(&zstd(TEXT), "zstd").unwrap(), TEXT);
+        // Several frames, with a skippable one (magic 0x184D2A50, 3 bytes of metadata) between them, decode as one body.
+        let mut frames = zstd(b"{\"hello\": ");
+        frames.extend(0x184D2A50u32.to_le_bytes());
+        frames.extend(3u32.to_le_bytes());
+        frames.extend(b"abc");
+        frames.extend(zstd(b"\"world\"}"));
+        assert_eq!(decode(&frames, "zstd").unwrap(), TEXT);
+        assert!(decode(b"not zstd", "zstd").is_err());
         // "gzip, br": gzip was applied first, so br comes off first.
         assert_eq!(decode(&brotli(&gzip(TEXT)), "gzip, br").unwrap(), TEXT);
         assert_eq!(decode(TEXT, "identity").unwrap(), TEXT);
