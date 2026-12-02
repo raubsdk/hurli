@@ -1,0 +1,86 @@
+Hurli's local change to pfeiferj/tree-sitter-hurl v1.8.0: the four Hurl 8 options the release lacks.
+The result is committed as src/app/Editor/vendor/tree-sitter-hurl.wasm (SHA-256 0d4ea160e4ef43913b1ec71d68caad0f556b088d232a08b405e56754c87c0022).
+To rebuild: clone the grammar at v1.8.0, git apply this file, then with tree-sitter-cli 0.27.1:
+  tree-sitter generate && tree-sitter test && tree-sitter build --wasm
+
+diff --git a/grammar.js b/grammar.js
+index fc95f9e..a86f441 100644
+--- a/grammar.js
++++ b/grammar.js
+@@ -146,7 +146,7 @@ module.exports = grammar({
+       alias(escaped([...filenameEscapes, ":"], true), $.filename_password_escaped_char)
+     ),
+     boolean_option: ($) => seq(field("option_key", $.boolean_option_key), ":", choice($.boolean, $.template)),
+-    boolean_option_key: ($) => choice("digest", "http1.1", "negotiate", "ntlm", "compressed", "location", "location-trusted", "http1.0", "http2", "http3", "insecure", "ipv4", "ipv6", "netrc", "netrc-optional", "path-as-is", "skip", "verbose", "very-verbose"),
++    boolean_option_key: ($) => choice("digest", "http1.1", "negotiate", "ntlm", "compressed", "location", "location-trusted", "http1.0", "http2", "http3", "insecure", "ipv4", "ipv6", "netrc", "netrc-optional", "path-as-is", "skip", "verbose", "very-verbose", "fail-with-body", "http2-prior-knowledge", "no-jsonpath-coercion"),
+     integer_option: ($) => seq(field("option_key", $.integer_option_key), ":", choice($._unsigned_integer, $.template)),
+     integer_option_key: ($) => choice("retry-max-count", "limit-rate"),
+     count_option: ($) => seq(field("option_key", $.count_option_key), ":", choice(alias(token(/-1|[0-9]+/), $.integer), $.template)),
+@@ -156,7 +156,7 @@ module.exports = grammar({
+     duration_option_key: ($) => choice("connect-timeout", "delay", "retry-interval", "max-time"),
+     duration_unit: ($) => token.immediate(choice("ms", "s", "m", "h")),
+     string_option: ($) => prec(2, seq(field("option_key", $.string_option_key), ":", optional(choice($.template, $.value_string)))),
+-    string_option_key: ($) => choice("resolve", "aws-sigv4", "connect-to", "header", "netrc-file", "output", "pinnedpubkey", "proxy", "unix-socket", "user"),
++    string_option_key: ($) => choice("resolve", "aws-sigv4", "connect-to", "header", "netrc-file", "no-header", "output", "pinnedpubkey", "proxy", "unix-socket", "user"),
+     variable_option: ($) => seq(field("option_key", "variable"), ":", $.variable_definition),
+     variable_definition: ($) => seq($.variable_name, "=", optional($.variable_value)),
+     variable_value: ($) =>
+diff --git a/test/corpus/hurl8-features.txt b/test/corpus/hurl8-features.txt
+index 3344210..5fb9ab4 100644
+--- a/test/corpus/hurl8-features.txt
++++ b/test/corpus/hurl8-features.txt
+@@ -163,6 +163,54 @@ ntlm: true
+ 
+ (hurl_file (entry (request (method) (value_string (value_string_content (value_string_text))) (request_section (options_section (option (boolean_option option_key: (boolean_option_key) (boolean))))))))
+ 
++==================================================
++options fail-with-body
++==================================================
++
++GET https://example.org
++[Options]
++fail-with-body: true
++
++---
++
++(hurl_file (entry (request (method) (value_string (value_string_content (value_string_text))) (request_section (options_section (option (boolean_option option_key: (boolean_option_key) (boolean))))))))
++
++==================================================
++options http2-prior-knowledge
++==================================================
++
++GET https://example.org
++[Options]
++http2-prior-knowledge: false
++
++---
++
++(hurl_file (entry (request (method) (value_string (value_string_content (value_string_text))) (request_section (options_section (option (boolean_option option_key: (boolean_option_key) (boolean))))))))
++
++==================================================
++options no-jsonpath-coercion
++==================================================
++
++GET https://example.org
++[Options]
++no-jsonpath-coercion: true
++
++---
++
++(hurl_file (entry (request (method) (value_string (value_string_content (value_string_text))) (request_section (options_section (option (boolean_option option_key: (boolean_option_key) (boolean))))))))
++
++==================================================
++options no-header
++==================================================
++
++GET https://example.org
++[Options]
++no-header: User-Agent
++
++---
++
++(hurl_file (entry (request (method) (value_string (value_string_content (value_string_text))) (request_section (options_section (option (string_option option_key: (string_option_key) (value_string (value_string_content (value_string_text))))))))))
++
+ ==================================================
+ options resolve
+ ==================================================

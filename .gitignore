@@ -10,7 +10,6 @@ lerna-debug.log*
 node_modules
 src-tauri/binaries/*
 !src-tauri/binaries/.gitkeep
-src/app/Editor/vendor/*.wasm
 dist
 dist-ssr
 *.local

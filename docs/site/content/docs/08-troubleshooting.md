@@ -43,7 +43,7 @@ Response bodies are kept only while their tab is open, in your system's temporar
 - A run is limited to 60 seconds.
 - Response bodies show the first 64 MB.
 - Responses appear when the whole run ends, not request by request.
-- A request that uses the `fail-with-body`, `http2-prior-knowledge`, `no-jsonpath-coercion` or `no-header` options, or some long raw XML bodies, is read-only in the Visual editor. Hurl runs it normally; edit it in Raw.
+- A request with some long raw XML bodies is read-only in the Visual editor. Hurl runs it normally; edit it in Raw.
 
 ## Open source licenses
 

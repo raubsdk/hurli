@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Stage the pinned Hurl engines and tree-sitter-hurl grammar, verifying upstream SHA-256 digests.
+# Stage the pinned Hurl engines, verifying upstream SHA-256 digests. The tree-sitter-hurl grammar is committed
+# (src/app/Editor/vendor/tree-sitter-hurl.wasm, built from v1.8.0 with scripts/tree-sitter-hurl.patch), not fetched.
 # Usage: scripts/sidecars.sh [target ...]   (default: this machine's Rust host target)
 # Targets: aarch64-apple-darwin x86_64-apple-darwin universal-apple-darwin
 #          x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc
 set -euo pipefail
 
 HURL=8.1.0
-GRAMMAR=v1.8.0
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$ROOT/src-tauri/binaries
 TMP=$(mktemp -d)
@@ -20,7 +20,6 @@ digest() {
     aarch64-unknown-linux-gnu) echo 33c39409d4a24febb91d3766d3a5cb4074b7b86ad89d612f26fa35ab5e8cec79 ;;
     x86_64-unknown-linux-gnu) echo b497e7ab328100c507f1f3323ebe7cc5990d831ae4f9473b74d40b02971da4ca ;;
     x86_64-pc-windows-msvc) echo dd4eb70d966f37f872d5df9be3926ea18d97e9a93f216cd0875bf0db447d7798 ;;
-    tree-sitter-hurl.wasm) echo 5c92d8449e95f024470de90ff116174dc977661d55ee584e10fb6a00960c8048 ;;
     *) echo "Unsupported target: $1" >&2; return 1 ;;
   esac
 }
@@ -65,8 +64,3 @@ for t in "${targets[@]}"; do
     stage "$t"
   fi
 done
-
-fetch "https://github.com/pfeiferj/tree-sitter-hurl/releases/download/$GRAMMAR/tree-sitter-hurl.wasm" \
-  tree-sitter-hurl.wasm "$TMP/tree-sitter-hurl.wasm"
-mv "$TMP/tree-sitter-hurl.wasm" "$ROOT/src/app/Editor/vendor/tree-sitter-hurl.wasm"
-echo "Staged tree-sitter-hurl $GRAMMAR"
