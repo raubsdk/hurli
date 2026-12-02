@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { findBytes, needle, toHex } from "../src/app/Execution/hex";
+import { MAX_SCROLL, findBytes, needle, scrollScale, toHex } from "../src/app/Execution/hex";
 import { viewed } from "../src/app/Execution/useBody";
 
 const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x50, 0x4e, 0x47]);
@@ -22,6 +22,19 @@ test("Find goes forward or back from a position and wraps around", () => {
   expect(findBytes(bytes, png, -1, true)).toBe(5);
   expect(findBytes(bytes, new Uint8Array([0xff]), 0)).toBe(-1);
   expect(findBytes(new Uint8Array([1]), png, 0)).toBe(-1);
+  // The first byte recurs, but the rest never follows it.
+  expect(findBytes(bytes, new Uint8Array([0x50, 0x47]), 0)).toBe(-1);
+  expect(findBytes(bytes, new Uint8Array([0x50, 0x47]), 7, true)).toBe(-1);
+});
+
+test("the scroll range stays under the browser's limit and still reaches the last row", () => {
+  expect(scrollScale(20_000, 400)).toEqual({ height: 20_000, ratio: 1 });
+  const content = (64 * 1024 * 1024 / 16) * 20; // 64 MB of 16-byte, 20 px rows
+  const { height, ratio } = scrollScale(content, 400);
+  expect(height).toBe(MAX_SCROLL);
+  // Scrolled to the end, the view's top is exactly one viewport above the last row's bottom.
+  expect((height - 400) * ratio).toBeCloseTo(content - 400);
+  expect(scrollScale(100, 400)).toEqual({ height: 100, ratio: 1 });
 });
 
 test("a selection copies as space-separated hex", () => {

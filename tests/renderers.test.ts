@@ -34,7 +34,7 @@ test("SVG gets a Rendered view; other XML doesn't", async () => {
   expect(ResponseRenderer.for("application/xml").formats.map(({ value }) => value)).toEqual(["pretty", "raw"]);
 });
 
-test("a click in rendered HTML opens only absolute http(s) links", async () => {
+test("a click in rendered HTML opens only http(s) links; relative ones need the request's URL", async () => {
   const { externalLink } = await import("../src/app/Execution/renderers");
   const document = parse(`<a id="web" href=" https://example.com/a?b=1 "><span id="inside">x</span></a><a id="plain" href="http://example.com">p</a>
     <a id="relative" href="/docs">r</a><a id="script" href="javascript:alert(1)">s</a><a id="mail" href="mailto:a@example.com">m</a>
@@ -45,4 +45,13 @@ test("a click in rendered HTML opens only absolute http(s) links", async () => {
   expect(link("plain")).toBe("http://example.com/");
   expect(link("area")).toBe("https://example.com/area");
   for (const id of ["relative", "script", "mail", "none", "text"]) expect(link(id)).toBeNull();
+  // With the request's URL, relative links resolve like a browser's: against it, or the page's own <base href>.
+  const page = "https://api.example.com/v1/users?page=2#top";
+  expect(externalLink(document.getElementById("relative") as unknown as EventTarget, page)).toBe("https://api.example.com/docs");
+  const relative = parse(`<a id="sibling" href="orders">o</a><a id="query" href="?page=3">q</a>`);
+  expect(externalLink(relative.getElementById("sibling") as unknown as EventTarget, page)).toBe("https://api.example.com/v1/orders");
+  expect(externalLink(relative.getElementById("query") as unknown as EventTarget, page)).toBe("https://api.example.com/v1/users?page=3");
+  const based = parse(`<head><base href="/static/"></head><a id="in-base" href="app.css">c</a>`);
+  expect(externalLink(based.getElementById("in-base") as unknown as EventTarget, page)).toBe("https://api.example.com/static/app.css");
+  expect(externalLink(document.getElementById("script") as unknown as EventTarget, page)).toBeNull();
 });

@@ -50,7 +50,7 @@ When a run fails, the panel says why, for example:
 
 Secret values are replaced with `***` everywhere Hurli shows results.
 
-In a rendered HTML response, clicking a link opens it in your browser. Links with a relative address do nothing.
+In a rendered HTML response, clicking a link opens it in your browser. A relative link opens against the request's URL, and a `#` link scrolls the response to that spot.
 
 ### Compressed responses
 
@@ -72,5 +72,5 @@ Binary bodies show offsets, hex bytes and their ASCII side by side.
 | Up to 64 MB | Raw text |
 | Larger | The first 64 MB; save the body to keep all of it |
 | Images up to 32 MB | Previewed |
-| Binary, up to 16 MB | Hex; larger bodies show their first 16 MB |
+| Binary | Hex, up to 64 MB |
 | Compressed | Decoded up to 64 MB for viewing; saving the decoded body keeps all of it |

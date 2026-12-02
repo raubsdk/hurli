@@ -120,11 +120,7 @@ export function useImage(run: string | undefined, response: HurlResponse | undef
   return image;
 }
 
-/** The hex view reads this much. ponytail: 16 bytes a row stays under WebKit's ~33 million pixel scroll height up to
- *  about 25 MB; past that the virtual list would need its own scroll mapping. */
-export const HEX_LIMIT = 16 * 1024 * 1024;
-
-/** A binary body's first HEX_LIMIT bytes, read from its kept file; null until all of them are in. */
+/** A binary body's first VIEW_LIMIT bytes, read from its kept file; null until all of them are in. */
 export function useBytes(run: string | undefined, response: HurlResponse | undefined, enabled: boolean): { bytes: Uint8Array | null; error: string | null } {
   const { path, size } = viewed(response);
   const [state, setState] = useState<{ bytes: Uint8Array | null; error: string | null }>({ bytes: null, error: null });
@@ -133,7 +129,7 @@ export function useBytes(run: string | undefined, response: HurlResponse | undef
     if (!enabled || !run || !path) return;
     let cancelled = false;
     (async () => {
-      const bytes = new Uint8Array(Math.min(size, HEX_LIMIT));
+      const bytes = new Uint8Array(Math.min(size, VIEW_LIMIT));
       let offset = 0;
       for await (const chunk of chunks(run, path, bytes.length)) {
         if (cancelled) return;

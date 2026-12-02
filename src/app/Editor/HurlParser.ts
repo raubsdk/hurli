@@ -60,7 +60,12 @@ export class HurlParser {
     const cached = this.projections.find((projection) => projection.source === source);
     if (cached) return cached.entries;
     const instance = await this.load();
-    const starts = requestStarts(source);
+    const whole = this.treeFor(instance, source);
+    if (!whole) return null;
+    // Indented body text can read like a request line ("    PCI slots" in an XML body). In a clean parse, a line
+    // inside a body the grammar read isn't a request. ponytail: a file with an error elsewhere still splits there.
+    const bodies = whole.rootNode.hasError ? [] : whole.rootNode.descendantsOfType("body").filter((node) => !!node);
+    const starts = requestStarts(source).filter((at) => !bodies.some((body) => at > body!.startIndex && at < body!.endIndex));
     const bounds = [0, ...starts.filter((start) => start > 0), source.length];
     const entries: EntryProjection[] = [];
     // A disabled (`#~`) assertion is a comment to the grammar; its parts come from parsing its text on its own.
@@ -97,8 +102,6 @@ export class HurlParser {
         },
       }));
     };
-    const whole = this.treeFor(instance, source);
-    if (!whole) return null;
     const methods = whole.rootNode.namedChildren.map((entry) => entry?.namedChildren.find((child) => child?.type === "request")?.namedChildren[0]?.startIndex ?? -1);
     if (!whole.rootNode.hasError && methods.length === starts.length && methods.every((at, k) => source.lastIndexOf("\n", at - 1) + 1 === starts[k])) {
       const found = project(whole.rootNode, source, parseAssert);

@@ -772,6 +772,13 @@ describe("parse paths", () => {
     broken.forEach((entry, k) => { if (k !== 9) expect(entry).toEqual(clean[k]); });
   });
 
+  // Hurl's integration corpus, tests_ok/post/post_xml.hurl: its XML body has indented lines like "PCI slots".
+  test("body lines that read like request lines stay in their body", async () => {
+    const source = "POST http://a/xml\n<root>\n    <cpu>\n        PCI slots\n    </cpu>\n</root>\nHTTP 200\n\nGET http://a/next\n";
+    const entries = (await new HurlParser().project(source))!;
+    expect(entries.map((entry) => [entry.method.text, entry.editable])).toEqual([["POST", true], ["GET", true]]);
+  });
+
   test("incremental re-parses project like a fresh parse", async () => {
     const incremental = new HurlParser();
     let text = medium;

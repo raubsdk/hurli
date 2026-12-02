@@ -1,9 +1,8 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useWorkbench } from "@artisansdk/workbench/react";
 import { Select } from "../../components/ui/select";
-import { findBytes, needle, toHex } from "./hex";
+import { findBytes, needle, scrollScale, toHex } from "./hex";
 
 const ROW = 16;
 const ROW_HEIGHT = 20;
@@ -13,6 +12,10 @@ const hex = (value: number, width: number) => value.toString(16).padStart(width,
 /**
  * Offset, hex and ASCII columns for a binary body, drawing only the rows on screen. Click, drag, Shift+click or
  * Shift+arrows select bytes; Cmd/Ctrl+C copies them as hex. Find (Cmd/Ctrl+F, or `findRef`) takes hex bytes or text.
+ *
+ * 64 MB is 4 million rows, taller than a browser will scroll, so the scroll range is capped and scaled onto the rows
+ * (`scrollScale`): a sticky window over a spacer shows the rows at the scaled offset. ponytail: past about 12 MB a wheel
+ * or trackpad moves proportionally faster (5.6x at 64 MB); keyboard and Find still go row by row.
  */
 export function HexView({ bytes, findRef }: { bytes: Uint8Array; findRef?: { current: (() => void) | null } }) {
   const workbench = useWorkbench();
@@ -26,7 +29,31 @@ export function HexView({ bytes, findRef }: { bytes: Uint8Array; findRef?: { cur
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<"hex" | "text">("hex");
   const [missing, setMissing] = useState(false);
-  const virtualizer = useVirtualizer({ count: Math.ceil(bytes.length / ROW), getScrollElement: () => scroller.current, estimateSize: () => ROW_HEIGHT, overscan: 8 });
+  const [scroll, setScroll] = useState({ top: 0, height: 0 });
+  const rows = Math.ceil(bytes.length / ROW);
+  const { height, ratio } = scrollScale(rows * ROW_HEIGHT, scroll.height);
+  const offset = scroll.top * ratio; // the content pixel at the top of the view
+  const first = Math.floor(offset / ROW_HEIGHT);
+  const shown = Array.from({ length: Math.min(rows - first, Math.ceil(scroll.height / ROW_HEIGHT) + 1) }, (_, k) => first + k);
+  const measure = () => { const view = scroller.current; if (view) setScroll({ top: view.scrollTop, height: view.clientHeight }); };
+  useLayoutEffect(() => {
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller.current!);
+    return () => observer.disconnect();
+  }, []);
+
+  /** Scrolls `row` into view: the least distance, or centred. Rounds toward the row, since scrollTop may be whole pixels. */
+  const reveal = (row: number, center = false) => {
+    const view = scroller.current;
+    if (!view) return;
+    const { ratio } = scrollScale(rows * ROW_HEIGHT, view.clientHeight);
+    const now = view.scrollTop * ratio;
+    const top = row * ROW_HEIGHT;
+    if (center) view.scrollTop = Math.round((top - (view.clientHeight - ROW_HEIGHT) / 2) / ratio);
+    else if (top < now) view.scrollTop = Math.floor(top / ratio);
+    else if (top + ROW_HEIGHT > now + view.clientHeight) view.scrollTop = Math.ceil((top + ROW_HEIGHT - view.clientHeight) / ratio);
+  };
   const from = Math.min(anchor, cursor);
   const to = Math.max(anchor, cursor);
   const target = needle(query, mode);
@@ -45,7 +72,7 @@ export function HexView({ bytes, findRef }: { bytes: Uint8Array; findRef?: { cur
     const next = Math.max(0, Math.min(bytes.length - 1, at));
     setCursor(next);
     if (!extend) setAnchor(next);
-    virtualizer.scrollToIndex(Math.floor(next / ROW));
+    reveal(Math.floor(next / ROW));
   };
 
   const find = (backward: boolean) => {
@@ -57,7 +84,7 @@ export function HexView({ bytes, findRef }: { bytes: Uint8Array; findRef?: { cur
     if (at < 0) return;
     setAnchor(at);
     setCursor(at + target.length - 1);
-    virtualizer.scrollToIndex(Math.floor(at / ROW), { align: "center" });
+    reveal(Math.floor(at / ROW), true);
   };
 
   const copy = () => navigator.clipboard.writeText(toHex(bytes.subarray(from, to + 1))).then(
@@ -92,7 +119,7 @@ export function HexView({ bytes, findRef }: { bytes: Uint8Array; findRef?: { cur
           <X size={14} aria-hidden="true" />
         </button>
       </div>}
-      <div ref={scroller} className="hex-view" tabIndex={0} role="region" aria-label="Response bytes" aria-describedby={status}
+      <div ref={scroller} className="hex-view" tabIndex={0} role="region" aria-label="Response bytes" aria-describedby={status} onScroll={measure}
         onMouseDown={(event) => {
           const at = byteAt(event);
           if (at === null || event.button !== 0) return;
@@ -121,19 +148,23 @@ export function HexView({ bytes, findRef }: { bytes: Uint8Array; findRef?: { cur
           else return;
           event.preventDefault();
         }}>
-        <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
-          {virtualizer.getVirtualItems().map((item) => {
-            const start = item.index * ROW;
-            const row = Array.from(bytes.subarray(start, start + ROW), (byte, index) => ({ byte, at: start + index }));
-            const marks = (at: number) => ({ "data-at": at, "data-selected": (at >= from && at <= to) || undefined, "data-cursor": at === cursor || undefined });
-            return (
-              <div key={item.key} className="hex-row" style={{ transform: `translateY(${item.start}px)` }}>
-                <span className="hex-offset">{hex(start, 8)}</span>
-                <span className="hex-bytes">{row.map(({ byte, at }) => <span key={at} {...marks(at)}>{hex(byte, 2)}</span>)}</span>
-                <span className="hex-text">{row.map(({ byte, at }) => <span key={at} {...marks(at)}>{byte >= 0x20 && byte < 0x7f ? String.fromCharCode(byte) : "."}</span>)}</span>
-              </div>
-            );
-          })}
+        <div style={{ height }}>
+          <div className="hex-window" style={{ height: scroll.height }}>
+            <div style={{ transform: `translateY(${first * ROW_HEIGHT - offset}px)` }}>
+              {shown.map((index) => {
+                const start = index * ROW;
+                const row = Array.from(bytes.subarray(start, start + ROW), (byte, at) => ({ byte, at: start + at }));
+                const marks = (at: number) => ({ "data-at": at, "data-selected": (at >= from && at <= to) || undefined, "data-cursor": at === cursor || undefined });
+                return (
+                  <div key={index} className="hex-row">
+                    <span className="hex-offset">{hex(start, 8)}</span>
+                    <span className="hex-bytes">{row.map(({ byte, at }) => <span key={at} {...marks(at)}>{hex(byte, 2)}</span>)}</span>
+                    <span className="hex-text">{row.map(({ byte, at }) => <span key={at} {...marks(at)}>{byte >= 0x20 && byte < 0x7f ? String.fromCharCode(byte) : "."}</span>)}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
       <p id={status} role="status" className="hex-status">

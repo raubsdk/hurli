@@ -14,7 +14,7 @@ import { Collapsible, CollapsibleContent } from "../../components/ui/collapsible
 import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover, Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import { ResponseRenderer, type BodyFormat } from "./renderers";
 import { BodyViewer } from "./BodyViewer";
-import { HEX_LIMIT, IMAGE_LIMIT, VIEW_LIMIT, formatBytes, useBody, useBytes, useImage, viewed } from "./useBody";
+import { IMAGE_LIMIT, VIEW_LIMIT, formatBytes, useBody, useBytes, useImage, viewed } from "./useBody";
 import { HexView } from "./HexView";
 import { ImagePreview } from "./ImagePreview";
 import { Outcome } from "./Outcome";
@@ -108,7 +108,7 @@ export function ResponsePane({ document, minimized = false, onToggleMinimized }:
   const effective = shown !== "raw" && (!body.complete || body.text.length > PRETTY_LIMIT) ? "raw" : shown;
   const pretty = useMemo(() => effective === "pretty" ? renderer.pretty(body.text) : null, [effective, renderer, body.text]);
   // Rendering reparses the page, so do it once per body rather than on every toolbar change.
-  const rendered = useMemo(() => effective === "rendered" && renderer.render ? renderer.render(body.text) : null, [effective, renderer, body.text]);
+  const rendered = useMemo(() => effective === "rendered" && renderer.render ? renderer.render(body.text, call?.request.url) : null, [effective, renderer, body.text, call?.request.url]);
   // The text viewer is on screen, so its find panel can open.
   const searchable = showHex ? !!bytes.bytes : !body.binary && !!response?.body && size > 0 && body.loaded > 0 && !rendered;
   const find = () => {
@@ -237,8 +237,8 @@ export function ResponsePane({ document, minimized = false, onToggleMinimized }:
             {!body.binary && body.done && !body.complete && !body.error && <p className="border-t border-border px-4 py-2 text-xs text-muted">
               Showing the first {formatBytes(VIEW_LIMIT)} of {whole ? formatBytes(size) : "the decoded body"}. Save the body to keep all of it.
             </p>}
-            {showHex && (size > HEX_LIMIT || !whole) && <p className="border-t border-border px-4 py-2 text-xs text-muted">
-              Showing the first {formatBytes(HEX_LIMIT)} of {whole ? formatBytes(size) : "the decoded body"}. Save the body to keep all of it.
+            {showHex && (size > VIEW_LIMIT || !whole) && <p className="border-t border-border px-4 py-2 text-xs text-muted">
+              Showing the first {formatBytes(VIEW_LIMIT)} of {whole ? formatBytes(size) : "the decoded body"}. Save the body to keep all of it.
             </p>}
             {shown !== "raw" && body.complete && body.text.length > PRETTY_LIMIT && <p className="border-t border-border px-4 py-2 text-xs text-muted">
               Too large to format here, so it’s shown raw.

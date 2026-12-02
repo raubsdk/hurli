@@ -27,8 +27,8 @@ export abstract class ResponseRenderer {
   /** CodeMirror language that colours the body in the viewer; none for plain text. */
   readonly language: Extension = [];
 
-  /** A live view of the body, for formats that have one. */
-  render?(source: string): ReactNode;
+  /** A live view of the body, for formats that have one. `url` is the request's, for resolving relative links. */
+  render?(source: string, url?: string): ReactNode;
 
   get formats(): { value: BodyFormat; label: string }[] {
     return [
@@ -91,32 +91,40 @@ export class HtmlRenderer extends ResponseRenderer {
     return printMarkup([...Array.from(document.head.childNodes), ...Array.from(document.body.childNodes)], HTML_RULES);
   }
 
-  render(source: string) {
+  render(source: string, url?: string) {
     // No scripts, forms or popups. allow-same-origin only lets Hurli listen for link clicks in the frame; with scripts
     // blocked the page itself can't use it. inertHtml stops the network loads and in-frame navigation the sandbox allows.
-    return <iframe title="Rendered HTML response" sandbox="allow-same-origin" srcDoc={inertHtml(source)} className="response-html" onLoad={(event) => openLinksInBrowser(event.currentTarget)} />;
+    return <iframe title="Rendered HTML response" sandbox="allow-same-origin" srcDoc={inertHtml(source)} className="response-html" onLoad={(event) => openLinksInBrowser(event.currentTarget, url)} />;
   }
 }
 
-/** A click on a link in rendered HTML opens it in the default browser instead of the refused popup. */
-function openLinksInBrowser(frame: HTMLIFrameElement) {
-  frame.contentDocument?.addEventListener("click", (event) => {
-    if (!(event.target as Element | null)?.closest?.("a[href], area[href]")) return;
+/** A click on a link in rendered HTML opens it in the default browser instead of the refused popup; a link to a
+ *  #fragment of the page itself scrolls there. */
+function openLinksInBrowser(frame: HTMLIFrameElement, page?: string) {
+  const document = frame.contentDocument;
+  document?.addEventListener("click", (event) => {
+    const link = (event.target as Element | null)?.closest?.("a[href], area[href]");
+    if (!link) return;
     event.preventDefault();
-    const url = externalLink(event.target);
+    const href = link.getAttribute("href")!.trim();
+    if (href.startsWith("#")) return void (document.getElementById(href.slice(1)) ?? document.getElementsByName(href.slice(1))[0])?.scrollIntoView();
+    const url = externalLink(event.target, page);
     if (url) void openUrl(url);
   });
 }
 
 /**
- * The address a click in rendered HTML opens: absolute http(s) links only. ponytail: a relative link has no page to
- * resolve against (the response's URL isn't passed to renderers), so it does nothing; pass the URL in if that matters.
+ * The address a click in rendered HTML opens: http(s) links only. A relative one resolves like a browser would: against
+ * the page's own <base href>, itself against `page` (the request's URL); without `page` it opens nothing.
  */
-export function externalLink(target: EventTarget | null): string | null {
-  const href = (target as Element | null)?.closest?.("a[href], area[href]")?.getAttribute("href")?.trim();
+export function externalLink(target: EventTarget | null, page?: string): string | null {
+  const link = (target as Element | null)?.closest?.("a[href], area[href]");
+  const href = link?.getAttribute("href")?.trim();
   if (!href) return null;
   try {
-    const url = new URL(href);
+    const declared = link!.ownerDocument.querySelector("base[href]")?.getAttribute("href")?.trim();
+    const base = page ? new URL(declared ?? "", page) : declared;
+    const url = new URL(href, base);
     return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
   } catch {
     return null;
