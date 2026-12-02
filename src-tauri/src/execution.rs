@@ -176,18 +176,22 @@ pub fn read_body(runner: tauri::State<'_, Runner>, run: String, body: String, of
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-/// Copies a body's original bytes to a file the user picks in the native save dialog. False when they cancel.
+/// Copies a body's original bytes to a file the user picks in the native save dialog, or, given its `encoding`, the
+/// body with that Content-Encoding undone (all of it: the viewer's limit doesn't apply). False when they cancel.
 #[tauri::command]
-pub async fn save_body(app: tauri::AppHandle, runner: tauri::State<'_, Runner>, run: String, body: String, name: String) -> Result<bool, String> {
+pub async fn save_body(app: tauri::AppHandle, runner: tauri::State<'_, Runner>, run: String, body: String, name: String, encoding: Option<String>) -> Result<bool, String> {
     let source = kept_body(&runner, &run, &body)?;
     let (sender, receiver) = tokio::sync::oneshot::channel();
     app.dialog().file().set_file_name(name).save_file(move |path| { let _ = sender.send(path); });
     let Some(destination) = receiver.await.map_err(|_| "The save dialog closed unexpectedly.")? else { return Ok(false) };
     let destination = destination.into_path().map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || std::fs::copy(source, destination))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("Could not save the response: {e}"))?;
+    tauri::async_runtime::spawn_blocking(move || match encoding {
+        Some(encoding) => crate::decoding::decode_to(&source, &encoding, &destination, u64::MAX).map(|_| ()),
+        None => std::fs::copy(source, destination).map(|_| ()).map_err(|e| e.to_string()),
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("Could not save the response: {e}"))?;
     Ok(true)
 }
 

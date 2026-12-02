@@ -6,7 +6,7 @@ export const fontSizes = [12, 13, 14, 15, 16] as const;
 export type FontSize = (typeof fontSizes)[number];
 export type EditorMode = "visual" | "raw";
 export type ResponseView = "body" | "headers" | "timing" | "tests";
-export type ResponseFormat = "rendered" | "pretty" | "raw";
+export type ResponseFormat = "rendered" | "pretty" | "raw" | "hex";
 export interface EditorPreferences {
   fontSize: FontSize;
   wrap: boolean;
@@ -20,7 +20,7 @@ export interface EditorPreferences {
 const storageKey = "hurli.editor";
 const defaults: EditorPreferences = { fontSize: 13, wrap: false, mode: "raw", responseWrap: true, responseView: "body", responseFormat: "rendered" };
 const views: ResponseView[] = ["body", "headers", "timing", "tests"];
-const formats: ResponseFormat[] = ["rendered", "pretty", "raw"];
+const formats: ResponseFormat[] = ["rendered", "pretty", "raw", "hex"];
 
 /**
  * Editor preferences for this device: font size (request editor and response body), line wrapping (request

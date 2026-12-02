@@ -135,7 +135,7 @@ export class WorkspacePlugin extends Plugin {
       const command = shortcuts[event.key.toLowerCase()];
       if (!command || workbench.activeModalId) return;
       // Find inside the response viewer or a Visual body searches just that, through CodeMirror's own keymap.
-      if (command === "editor.find" && event.target instanceof Element && event.target.closest(".response-viewer, .visual-body")) return;
+      if (command === "editor.find" && event.target instanceof Element && event.target.closest(".response-viewer, .hex-view, .hex-find, .visual-body")) return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) workbench.runCommand(command);

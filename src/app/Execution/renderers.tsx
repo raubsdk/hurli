@@ -6,7 +6,7 @@ import { xml } from "@codemirror/lang-xml";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ImagePreview } from "./ImagePreview";
 
-export type BodyFormat = "rendered" | "pretty" | "raw";
+export type BodyFormat = "rendered" | "pretty" | "raw" | "hex";
 
 /**
  * Turns a response body into something readable. Pick one with ResponseRenderer.for(contentType);

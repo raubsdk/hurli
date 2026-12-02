@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { runsByEntry } from "../src/app/Editor/Visual/runs";
 import type { RunResult } from "../src/app/Execution/Execution";
 
-const call = (status: number) => ({ request: { method: "GET", url: "http://a" }, response: { status, headers: [], body: null, size: 0, binary: false }, timings: null });
+const call = (status: number) => ({ request: { method: "GET", url: "http://a" }, response: { status, headers: [], body: null, size: 0, binary: false, decoded: null, undecoded: null }, timings: null });
 
 // Shaped like Hurl 8.1's report for a flow whose second request's capture matched nothing (checked against a local server).
 test("each card gets its own run: captures, the failure Hurl reported by line, and nothing for requests not reached", () => {

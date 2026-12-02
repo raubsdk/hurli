@@ -25,7 +25,7 @@ on a machine or VM that has **no Hurl installed and no Hurli source tree**:
 | Platform | Package | Install check |
 |---|---|---|
 | macOS (Apple Silicon and Intel) | universal `.dmg` | Opens without a Gatekeeper warning (signed and notarized) |
-| Windows x64 | NSIS `.exe` | Installs; SmartScreen warns (unsigned, a known blocker) |
+| Windows x64 | NSIS `.exe` | Installs; SmartScreen warns (unsigned by decision) |
 | Linux x86_64 and arm64 | `.deb`, `.rpm`, `.AppImage` | Installs (or runs, for the AppImage) |
 
 ## 3. Smoke test (each platform, packaged app)

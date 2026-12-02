@@ -1,3 +1,4 @@
+pub mod decoding;
 pub mod documents;
 pub mod environments;
 pub mod execution;

@@ -9,8 +9,12 @@ export interface HurlResponse {
   /** The body file inside the run's kept report folder; read it with `read_body`. */
   body: string | null;
   size: number;
-  /** The start of the body isn't UTF-8 text. */
+  /** The start of the body isn't UTF-8 text (after decoding, when it was decoded). */
   binary: boolean;
+  /** The body with its Content-Encoding undone, cut at the viewer limit (`complete` false when there was more). */
+  decoded: { body: string; encoding: string; size: number; complete: boolean } | null;
+  /** Why the Content-Encoding couldn't be undone. */
+  undecoded: string | null;
 }
 
 /** libcurl's phase marks for one call: cumulative microseconds from its start. `appConnect` is 0 without TLS. */

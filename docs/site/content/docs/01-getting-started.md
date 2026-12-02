@@ -12,7 +12,7 @@ Download the installer for your platform from the [downloads page](/downloads/).
 | Platform | File | Notes |
 |---|---|---|
 | macOS 12 or later (Apple Silicon and Intel) | `Hurli_<version>_universal.dmg` | Signed and notarized. |
-| Windows 10 or later (x64) | `Hurli_<version>_x64-setup.exe` | Not yet signed, so SmartScreen may warn the first time. Choose **More info**, then **Run anyway**. |
+| Windows 10 or later (x64) | `Hurli_<version>_x64-setup.exe` | Unsigned, so SmartScreen may warn the first time. Choose **More info**, then **Run anyway**. |
 | Linux (x86_64 and arm64) | `.deb`, `.rpm` or `.AppImage` | |
 
 You don't need Hurl installed. Hurli includes Hurl.

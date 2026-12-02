@@ -30,7 +30,7 @@ Hurl reports a file's results when the whole run ends, so responses appear toget
 
 The response panel shows the last run of the file in the active tab. Choose a request's response from the list at the top, or press **View response** on its card.
 
-- **Body**: JSON, XML and HTML can be shown as **Pretty** or **Raw**, HTML and SVG can be **Rendered**, and images are previewed. Copy or save the body from the toolbar.
+- **Body**: JSON, XML and HTML can be shown as **Pretty** or **Raw**, HTML and SVG can be **Rendered**, and images are previewed. Other binary bodies show as **Hex**, which images also offer. Copy or save the body from the toolbar.
 - **Headers**, **Timing**, **Tests**.
 
 Drag the divider to resize the panel, or expand it to fill the window; <kbd>Esc</kbd> puts it back.
@@ -52,6 +52,18 @@ Secret values are replaced with `***` everywhere Hurli shows results.
 
 In a rendered HTML response, clicking a link opens it in your browser. Links with a relative address do nothing.
 
+### Compressed responses
+
+A body sent with `Content-Encoding` `gzip`, `br`, `deflate` or `zstd` (or several of them) is shown decoded, and the toolbar shows both sizes, for example "1.2 KB · decoded from br, 4.8 KB". **Save body** offers the decoded body or the bytes exactly as received. Hurli shows any other encoding as received and says why.
+
+### Hex
+
+Binary bodies show offsets, hex bytes and their ASCII side by side.
+
+- Click, drag or <kbd>Shift</kbd>+click to select bytes, or use the arrow keys with <kbd>Shift</kbd>.
+- <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>C</kbd> copies the selection as hex, for example `89 50 4e 47`.
+- <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>F</kbd> finds hex bytes or text. <kbd>Enter</kbd> goes to the next match, <kbd>Shift</kbd>+<kbd>Enter</kbd> to the previous one.
+
 ## Large responses
 
 | Size | What you see |
@@ -60,3 +72,5 @@ In a rendered HTML response, clicking a link opens it in your browser. Links wit
 | Up to 64 MB | Raw text |
 | Larger | The first 64 MB; save the body to keep all of it |
 | Images up to 32 MB | Previewed |
+| Binary, up to 16 MB | Hex; larger bodies show their first 16 MB |
+| Compressed | Decoded up to 64 MB for viewing; saving the decoded body keeps all of it |

@@ -6,6 +6,8 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::decoding;
+
 /// A run result. Bodies stay in the run's report folder; the UI reads them with `read_body`.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -130,9 +132,27 @@ pub struct Response {
     pub body: Option<String>,
     #[serde(skip_deserializing)]
     pub size: u64,
-    /// The start of the body isn't UTF-8 text. The UI also checks the rest as it reads.
+    /// The start of the body isn't UTF-8 text (after decoding, when it was decoded). The UI also checks the rest as it reads.
     #[serde(skip_deserializing)]
     pub binary: bool,
+    /// The body with its Content-Encoding undone, for the viewer; `body` stays the bytes as received.
+    #[serde(skip_deserializing)]
+    pub decoded: Option<Decoded>,
+    /// Why the Content-Encoding couldn't be undone; the viewer then shows the bytes as received.
+    #[serde(skip_deserializing)]
+    pub undecoded: Option<String>,
+}
+
+/// A decoded copy of a body, written beside it in the report folder and cut at the viewer limit.
+#[derive(Serialize)]
+pub struct Decoded {
+    /// Its path inside the report folder; read it with `read_body` like `body`.
+    pub body: String,
+    /// The Content-Encoding undone, e.g. "br" or "gzip, br".
+    pub encoding: String,
+    pub size: u64,
+    /// False when decoding stopped at the viewer limit with more to come.
+    pub complete: bool,
 }
 
 /// The engine's assertion result and source location.
@@ -189,8 +209,23 @@ pub fn read(directory: &Path) -> Result<Vec<Entry>, String> {
         for call in &mut entry.calls {
             let response = &mut call.response;
             let Some(body) = &response.body else { continue };
-            let file = File::open(body_path(directory, body)?).map_err(|e| e.to_string())?;
-            response.size = file.metadata().map_err(|e| e.to_string())?.len();
+            let path = body_path(directory, body)?;
+            response.size = path.metadata().map_err(|e| e.to_string())?.len();
+            // Every Content-Encoding header, in order: two headers mean the same as one listing both.
+            let encoding = response.headers.iter().filter(|header| header.name.eq_ignore_ascii_case("content-encoding")).map(|header| header.value.trim()).collect::<Vec<_>>().join(", ");
+            let mut sniffed = path.clone();
+            if encoding.split(',').any(|coding| !matches!(coding.trim().to_ascii_lowercase().as_str(), "" | "identity")) {
+                let name = format!("{body}.decoded");
+                let destination = directory.join(&name);
+                match decoding::decode_to(&path, &encoding, &destination, decoding::VIEW_LIMIT) {
+                    Ok((size, complete)) => {
+                        response.decoded = Some(Decoded { body: name, encoding, size, complete });
+                        sniffed = destination;
+                    }
+                    Err(reason) => response.undecoded = Some(reason),
+                }
+            }
+            let file = File::open(sniffed).map_err(|e| e.to_string())?;
             let mut start = Vec::new();
             file.take(64 * 1024).read_to_end(&mut start).map_err(|e| e.to_string())?;
             // An incomplete code point at the end of the sniff is text cut short, not binary.
@@ -271,6 +306,33 @@ pub mod tests {
         assert_eq!((timings.name_lookup, timings.start_transfer, timings.total), (75, 1140, 1147));
         assert_eq!(entries[1].calls[0].response.status, 204);
         assert!(entries[1].calls[0].response.body.is_none());
+    }
+
+    #[test]
+    pub fn decodes_content_encoding_beside_the_body_and_says_why_when_it_cant() {
+        use std::io::Write;
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gzip.write_all(b"{\"hello\": \"world\"}").unwrap();
+        let gzip = gzip.finish().unwrap();
+        let encoded = |value: &str| serde_json::json!([{ "name": "Content-Encoding", "value": value }]);
+        let directory = report(
+            serde_json::json!([{
+                "index": 1, "line": 1, "time": 1,
+                "calls": [call(200, encoded("gzip"), Some("store/gzip")), call(200, encoded("compress"), Some("store/compress")), call(200, encoded("identity"), Some("store/plain"))],
+                "asserts": [],
+            }]),
+            &[("gzip", &gzip), ("compress", &gzip), ("plain", b"plain")],
+        );
+        let entries = read(directory.path()).unwrap();
+        let [gzipped, unknown, plain] = &entries[0].calls[..] else { panic!() };
+        let decoded = gzipped.response.decoded.as_ref().unwrap();
+        assert_eq!((gzipped.response.size, gzipped.response.binary), (gzip.len() as u64, false));
+        assert_eq!((decoded.encoding.as_str(), decoded.size, decoded.complete), ("gzip", 18, true));
+        assert_eq!(fs::read(body_path(directory.path(), &decoded.body).unwrap()).unwrap(), b"{\"hello\": \"world\"}");
+        assert_eq!(fs::read(body_path(directory.path(), gzipped.response.body.as_deref().unwrap()).unwrap()).unwrap(), gzip, "the bytes as received stay");
+        assert!(unknown.response.decoded.is_none() && unknown.response.binary);
+        assert!(unknown.response.undecoded.as_deref().unwrap().contains("compress"));
+        assert!(plain.response.decoded.is_none() && plain.response.undecoded.is_none());
     }
 
     #[test]
