@@ -6,11 +6,12 @@ import { installers } from "./installers";
 
 const button = "inline-flex min-h-11 items-center justify-center rounded-md bg-white px-5 py-2 text-sm font-semibold text-background hover:bg-neutral-200 hover:text-background";
 
-export default function Releases() {
+export default function Releases({ initial }) {
   const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState({ status: "loading", release: null, error: "" });
+  const [state, setState] = useState(initial ? { status: "ready", release: initial, error: "" } : { status: "loading", release: null, error: "" });
 
   useEffect(() => {
+    if (initial) return;
     const controller = new AbortController();
     async function load() {
       setState({ status: "loading", release: null, error: "" });
@@ -40,7 +41,7 @@ export default function Releases() {
     }
     load();
     return () => controller.abort();
-  }, [attempt]);
+  }, [attempt, initial]);
 
   const { release } = state;
   const files = release ? installers(release.assets, githubRepositoryUrl) : [];

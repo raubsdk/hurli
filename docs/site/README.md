@@ -48,7 +48,7 @@ No build, browser, or automated verification was run, as requested. Repository c
 
 ## Automatic downloads
 
-`/downloads/` fetches public GitHub releases in the browser, ten at a time, with older releases available on demand. Publishing a release or attaching installers requires no website edit or rebuild. Drafts are excluded; prereleases are labeled. Asset filenames remain visible to distinguish architecture and package format. The page groups `.dmg` as macOS, `.exe`/`.msi` as Windows, and `.AppImage`/`.deb`/`.rpm` as Linux; signatures, update archives, and source archives are omitted.
+`/downloads/` shows the latest published release, fetched at build time so the page arrives with its buttons. The Website workflow rebuilds on every published release; if the build-time fetch fails, the page fetches the release in the browser instead. Drafts and prereleases are excluded. Asset filenames remain visible to distinguish architecture and package format. The page groups `.dmg` as macOS, `.exe`/`.msi` as Windows, and `.AppImage`/`.deb`/`.rpm` as Linux; signatures, update archives, and source archives are omitted.
 
 GitHub API availability and unauthenticated rate limits apply. Loading failures offer retry and a direct GitHub releases link. No token is shipped to the browser.
 
