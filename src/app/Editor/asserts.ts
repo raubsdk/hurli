@@ -61,7 +61,7 @@ export function escapeIn(text: string, close: string): string {
 }
 
 /** An argument's whole text: the content in its delimiters. */
-export function argText(kind: ArgKind, content = ""): string {
+function argText(kind: ArgKind, content = ""): string {
   if (kind === "integer") return /^-?\d+$/.test(content) ? content : "0";
   if (kind === "certificate") return `"${CERTIFICATE_ATTRIBUTES.includes(content) ? content : "Subject"}"`;
   return `"${escapeIn(content, '"')}"`;

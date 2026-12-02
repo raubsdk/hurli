@@ -6,7 +6,7 @@ import type { DocumentController } from "../Editor/DocumentController";
 import { hasLiteralCredentials } from "../Editor/auth";
 
 /** One environment from Rust's `list_environments` (see src-tauri/src/environments.rs for the file rules). */
-export interface Environment {
+interface Environment {
   id: string;
   name: string;
   label: string;
@@ -18,7 +18,7 @@ export interface Environment {
   unprotected: [string, "tracked" | "unknown"][];
 }
 
-export interface EnvironmentsState {
+interface EnvironmentsState {
   root: string | null;
   list: Environment[];
   /** The chosen environment's id, or null to run without one. */

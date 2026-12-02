@@ -4,7 +4,7 @@ import type { DocumentController } from "../DocumentController";
 import { hurlFilename, unfinishedTemplate, type RowList } from "../patches";
 import type { EntryProjection } from "../projection";
 import { SourceField } from "./SourceField";
-import { useKept, type CardView } from "./EntryCard";
+import { useKept, type CardView } from "./cardView";
 import { QueryFields } from "./AssertsEditor";
 import { VariableInput } from "./VariableInput";
 

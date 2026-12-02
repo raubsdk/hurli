@@ -12,7 +12,7 @@ import { unfinishedTemplate } from "../patches";
 import { templateCompletion } from "../variables";
 import { VariablesContext } from "./VariableInput";
 import { RowsEditor } from "./RowsEditor";
-import { useKept, type CardView } from "./EntryCard";
+import { useKept, type CardView } from "./cardView";
 import type { EntryProjection } from "../projection";
 
 type BodyType = "none" | "json" | "graphql" | "text" | "form" | "multipart";

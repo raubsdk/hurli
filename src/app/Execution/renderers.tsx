@@ -20,10 +20,6 @@ export abstract class ResponseRenderer {
   /** Re-indented source, or null when it doesn't parse; the pane then shows raw. */
   abstract pretty(source: string): string | null;
 
-  raw(source: string): string {
-    return source;
-  }
-
   /** CodeMirror language that colours the body in the viewer; none for plain text. */
   readonly language: Extension = [];
 
@@ -78,7 +74,7 @@ export class JsonRenderer extends ResponseRenderer {
   }
 }
 
-export class HtmlRenderer extends ResponseRenderer {
+class HtmlRenderer extends ResponseRenderer {
   readonly label = "HTML";
   accepts(type: string) { return type.includes("html"); }
   override readonly language = html();
@@ -156,7 +152,7 @@ export function inertHtml(source: string): string {
   return (document.doctype ? `<!DOCTYPE ${document.doctype.name}>` : "") + document.documentElement.outerHTML;
 }
 
-export class XmlRenderer extends ResponseRenderer {
+class XmlRenderer extends ResponseRenderer {
   readonly label = "XML";
   accepts(type: string) { return type.includes("xml"); }
   override readonly language = xml();
@@ -173,7 +169,7 @@ export class XmlRenderer extends ResponseRenderer {
  * SVG: XML that also renders. As an <img> it runs no scripts and loads nothing from the network (SVG-as-image rules),
  * so it needs none of the HTML frame's sanitizing.
  */
-export class SvgRenderer extends XmlRenderer {
+class SvgRenderer extends XmlRenderer {
   override accepts(type: string) { return type.includes("svg"); }
 
   override render(source: string) {
@@ -183,7 +179,7 @@ export class SvgRenderer extends XmlRenderer {
 }
 
 /** Anything else: shown as-is, so there is nothing to pick. */
-export class PlainRenderer extends ResponseRenderer {
+class PlainRenderer extends ResponseRenderer {
   readonly label = "Text";
   accepts() { return true; }
   pretty() { return null; }

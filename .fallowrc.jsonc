@@ -1,0 +1,15 @@
+{
+  // Run directly by bun or the Taskfile rather than imported: the bench samples, the notices script, the opt-in corpus check.
+  "entry": ["examples/samples/*.ts", "scripts/*.ts", "tests/preservation.corpus.ts"],
+  // Called by Architect (providers' and services' lifecycle) and Workbench (plugin metadata), not by our code.
+  "usedClassMembers": ["register", "boot", "destroy", "start", "stop", "id", "required"],
+  // Next.js reads route segment config by name.
+  "ignoreExports": [{ "file": "docs/site/src/app/**", "exports": ["dynamic"] }],
+  "rules": {
+    // Services reach components through Architect's useService(Class), which fallow can't follow, so their public
+    // methods (Collections.rename, Execution.showEntry, …) read as unused. Shown, but not failing the run.
+    "unused-class-members": "warn",
+    // Each module's Architect provider is a class named Provider, by convention; nothing re-exports them together.
+    "duplicate-exports": "off"
+  }
+}

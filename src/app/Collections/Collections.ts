@@ -436,11 +436,7 @@ export class Collections {
 
   /** Moves a file or folder into `directory`, optionally renaming it. Open documents, loaded and expanded folders follow it. */
   public async move(path: string, directory: string, name?: string): Promise<void> {
-    const root = this.state.get().root;
-    if (!root) throw new Error("Open a collection first.");
-    const affected = this.documentsWithin(path);
-    if (affected.some((document) => document.moving || document.persistence.get().saving)) throw new Error("Wait for the current file operation to finish.");
-    affected.forEach((document) => { document.moving = true; });
+    const { root, affected } = this.claim(path);
     try {
       const destination = await invoke<string>("move_document", { root, path, directory, name });
       if (destination === path) return;
@@ -468,11 +464,7 @@ export class Collections {
 
   /** Deletes a file or folder, recoverably until `commit` runs. Open documents inside it close and come back on undo. */
   public async delete(path: string): Promise<{ undo: () => Promise<void>; commit: () => Promise<void> }> {
-    const root = this.state.get().root;
-    if (!root) throw new Error("Open a collection first.");
-    const affected = this.documentsWithin(path);
-    if (affected.some((document) => document.moving || document.persistence.get().saving)) throw new Error("Wait for the current file operation to finish.");
-    affected.forEach((document) => { document.moving = true; });
+    const { root, affected } = this.claim(path);
     try {
       const active = this.state.get().document;
       const wasActive = !!active && affected.includes(active);
@@ -503,6 +495,17 @@ export class Collections {
     } finally {
       affected.forEach((document) => { document.moving = false; });
     }
+  }
+
+  /** The open root and the documents inside `path`, marked moving; the caller clears the mark when it's done. Throws
+   *  without a collection, or while one of those documents is already moving or saving. */
+  protected claim(path: string): { root: string; affected: DocumentController[] } {
+    const root = this.state.get().root;
+    if (!root) throw new Error("Open a collection first.");
+    const affected = this.documentsWithin(path);
+    if (affected.some((document) => document.moving || document.persistence.get().saving)) throw new Error("Wait for the current file operation to finish.");
+    affected.forEach((document) => { document.moving = true; });
+    return { root, affected };
   }
 
   protected documentsWithin(path: string): DocumentController[] {

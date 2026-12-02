@@ -1,7 +1,7 @@
 import type { EntryProjection, Field, Row } from "./projection";
 
 /** curl's own challenge-response schemes: `[Options]` `user: name:password` plus one of these switched on. */
-export const SCHEMES = ["digest", "ntlm", "negotiate"] as const;
+const SCHEMES = ["digest", "ntlm", "negotiate"] as const;
 export type Scheme = (typeof SCHEMES)[number];
 export type AuthType = "none" | "basic" | "bearer" | "apiKey" | Scheme;
 export const isScheme = (type: string): type is Scheme => (SCHEMES as readonly string[]).includes(type);
