@@ -332,6 +332,8 @@ Acceptance:
 - The full MVP workflow and preservation gate have executed evidence, with no unresolved source-loss, unauthorized-write, or secret-disclosure defects.
 - Missing signing credentials or unexecuted checks are explicit release blockers; an unsigned build or unverified target is not labeled release-ready.
 
+**Accepted (1 December):** the user closed the sprint after the S7.5 steps (commit, packages, the release checklist on each platform, docs pushed, the draft release). The per-platform evidence lives in `docs/Release Checklist.md`'s table as the user filled it; this plan doesn't restate it. Shipped as known issues by user decision: the unsigned Windows installer and the editor grammar's four unsupported Hurl 8 options. At closing on the build machine: `bun test` 97 pass, `cargo test` 25 pass, `tsc` and the builds clean, `task test:corpus` 0 failures over 4,178 checks.
+
 ## Sprint 8 — Encoded and binary responses (post-MVP)
 
 **Goal:** no response body is a dead end. Today a body that isn't valid UTF-8 shows only its type, size, and Save (images preview). That includes text sent compressed, such as `GET https://httpbin.org/brotli` (JSON with `Content-Encoding: br`), because the viewer reads the bytes Hurl kept, still encoded.

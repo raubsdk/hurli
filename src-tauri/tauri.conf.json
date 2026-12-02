@@ -45,10 +45,9 @@
     "macOS": {
       "minimumSystemVersion": "12.0",
       "dmg": {
-        "background": "dmg/background.tiff",
-        "windowSize": { "width": 768, "height": 512 },
-        "appPosition": { "x": 192, "y": 282 },
-        "applicationFolderPosition": { "x": 576, "y": 282 }
+        "windowSize": { "width": 540, "height": 380 },
+        "appPosition": { "x": 140, "y": 180 },
+        "applicationFolderPosition": { "x": 400, "y": 180 }
       }
     },
     "linux": {

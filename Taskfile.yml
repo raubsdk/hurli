@@ -137,6 +137,7 @@ tasks:
       # The repository the website's Downloads page reads releases from (NEXT_PUBLIC_RELEASE_REPOSITORY).
       REPO: raubsdk/hurli
     cmds:
+      - task: build:all
       # docs/release-notes/<tag>.md, when written, leads the notes; GitHub appends the changelog link.
       - >-
         gh release view {{.TAG}} --repo {{.REPO}} >/dev/null 2>&1 ||
