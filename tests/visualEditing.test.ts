@@ -386,7 +386,7 @@ describe("captures", () => {
     const source = "GET http://a\nHTTP 200\n[Captures]\n#~ off: header \"Location\"\nid: jsonpath \"$.id\" toInt # note\n";
     const [entry] = (await parser.project(source))!;
     expect(entry.captures.map((row) => row.query && [row.query.query.name, row.query.query.args.map((arg) => arg.text), row.query.filters.map((filter) => filter.name)]))
-      .toEqual([null, ["jsonpath", ["$.id"], ["toInt"]]]);
+      .toEqual([undefined, ["jsonpath", ["$.id"], ["toInt"]]]);
     const capture = (edit: Extract<Intent, { kind: "capture" }>["edit"]): Intent => ({ kind: "capture", entry: 0, row: 1, edit });
     expect((await edit(source, capture({ part: "queryArg", index: 0, value: "$.user.id" }))).after).toBe(source.replace("$.id", "$.user.id"));
     expect((await edit(source, capture({ part: "filter", filter: 0, name: "count" }))).after).toBe(source.replace("toInt", "count"));
