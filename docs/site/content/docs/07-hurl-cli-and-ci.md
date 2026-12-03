@@ -29,6 +29,8 @@ Later `--variables-file` options override earlier ones, matching Hurli's order. 
 
 `--test` reports each file's result instead of printing the last response, which is what you want in CI.
 
+[Keychain secrets](/docs/environments/#keychain-secrets) aren't in any file, so pass them yourself with `--secret name=value`.
+
 ## In CI
 
 Install Hurl ([installation](https://hurl.dev/docs/installation.html)), check out the repository, and run the files. In CI, pass secrets with `--secret name=value` from the CI system's secret store instead of a secrets file:

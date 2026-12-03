@@ -15,10 +15,14 @@ export interface EditorPreferences {
   responseWrap: boolean;
   responseView: ResponseView;
   responseFormat: ResponseFormat;
+  /** Save a file a moment after typing stops, and when leaving its tab (see Collections.autosave). */
+  autosave: boolean;
+  /** Keep each run of a saved file in Hurli's app data (Rust's history.rs). */
+  history: boolean;
 }
 
 const storageKey = "hurli.editor";
-const defaults: EditorPreferences = { fontSize: 13, wrap: false, mode: "raw", responseWrap: true, responseView: "body", responseFormat: "rendered" };
+const defaults: EditorPreferences = { fontSize: 13, wrap: false, mode: "raw", responseWrap: true, responseView: "body", responseFormat: "rendered", autosave: true, history: false };
 const views: ResponseView[] = ["body", "headers", "timing", "tests"];
 const formats: ResponseFormat[] = ["rendered", "pretty", "raw", "hex"];
 
@@ -40,6 +44,8 @@ export class EditorSettings {
         responseWrap: typeof saved.responseWrap === "boolean" ? saved.responseWrap : defaults.responseWrap,
         responseView: views.includes(saved.responseView) ? saved.responseView : defaults.responseView,
         responseFormat: formats.includes(saved.responseFormat) ? saved.responseFormat : defaults.responseFormat,
+        autosave: typeof saved.autosave === "boolean" ? saved.autosave : defaults.autosave,
+        history: typeof saved.history === "boolean" ? saved.history : defaults.history,
         notice: null,
       });
     } catch {

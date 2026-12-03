@@ -229,8 +229,19 @@ export class Collections {
   public readonly changed = new Signal(0);
 
   /** Asked before every save; false keeps the edits unsaved. Environments sets it to warn about secrets files git
-   *  doesn't ignore, and about passwords or tokens written into a request. */
-  public confirmSave: (document: DocumentController) => Promise<boolean> = async () => true;
+   *  doesn't ignore, and about passwords or tokens written into a request. With `ask` false nothing is shown: it says
+   *  whether saving needs no warning (or the warning was already accepted). */
+  public confirmSave: (document: DocumentController, ask?: boolean) => Promise<boolean> = async () => true;
+
+  /**
+   * A save nobody asked for (Settings › Save automatically): only an open, saved, writable file that matches the disk
+   * and needs no warning. Anything that would ask first, or a disk conflict, waits for an explicit save.
+   */
+  public async autosave(document: DocumentController): Promise<void> {
+    if (document.untitled || document.readOnly || document.moving || document.deleted.get() || document.external.get() !== null
+      || !document.changes.get().dirty || !this.state.get().tabs.includes(document)) return;
+    if (await this.confirmSave(document, false)) await document.save();
+  }
 
   /** Saves, and on a disk conflict lets the user overwrite, reload the disk version, or keep editing. */
   public async save(document: DocumentController): Promise<void> {
@@ -510,6 +521,21 @@ export class Collections {
 
   protected documentsWithin(path: string): DocumentController[] {
     return this.state.get().tabs.filter((document) => within(document.path, path));
+  }
+
+  /**
+   * Copies files and folders dropped from the file manager into `directory` (Rust never replaces anything: a taken name
+   * gets " 2"). A single Hurl file opens. Resolves how many items were copied.
+   */
+  public async importFiles(paths: string[], directory: string): Promise<number> {
+    const root = this.state.get().root;
+    if (!root) throw new Error("Open a collection first.");
+    const created = await invoke<string[]>("import_files", { root, directory, paths });
+    await this.refreshDirectories();
+    if (directory !== root) this.setExpanded(directory, true);
+    const name = created.length === 1 ? created[0].split(/[\\/]/).pop() ?? "" : "";
+    if (isEditableName(name) && !environmentFileKind(name)) await this.openFile({ path: await join(directory, name), name, isDirectory: false });
+    return created.length;
   }
 
   /** Copies the file as saved on disk to "<name> copy.hurl" (then "copy 2", …) beside it, and opens the copy. */

@@ -34,7 +34,23 @@ export function DocumentWorkspace({ document }: { document: DocumentController }
     else panel?.collapse();
   };
   const editorSettings = useService(EditorSettings);
-  const { mode } = useSignal(editorSettings.state);
+  const { mode, autosave } = useSignal(editorSettings.state);
+  const { version } = useSignal(document.changes);
+  // Save automatically a second after typing stops, and when leaving the tab or the window.
+  useEffect(() => {
+    if (!autosave || !dirty) return;
+    const timer = setTimeout(() => void collections.autosave(document), 1000);
+    return () => clearTimeout(timer);
+  }, [autosave, dirty, version, document, collections]);
+  useEffect(() => {
+    if (!autosave) return;
+    const save = () => void collections.autosave(document);
+    window.addEventListener("blur", save);
+    return () => {
+      window.removeEventListener("blur", save);
+      save(); // a closed tab is skipped: closing asked about its edits already
+    };
+  }, [autosave, document, collections]);
   // Environment files are always Raw. Switching only swaps the view: it never touches the source.
   const visual = document.kind === "hurl" && mode === "visual";
   const editInRaw = (from: number, to: number) => {

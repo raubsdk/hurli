@@ -1,18 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { ChevronRight, ChevronUp, Copy, Download, Maximize2, Minimize2, Minus, Search, WrapText } from "lucide-react";
+import { ChevronRight, ChevronUp, Copy, Download, History, Maximize2, Minimize2, Minus, Search, WrapText } from "lucide-react";
 import { openSearchPanel } from "@codemirror/search";
 import type { EditorView } from "@codemirror/view";
 import { useService, useSignal } from "@artisansdk/architect/react";
 import { useWorkbench } from "@artisansdk/workbench/react";
 import { invoke } from "@tauri-apps/api/core";
 import { DocumentController } from "../Editor/DocumentController";
-import { Execution, type RunResult } from "./Execution";
+import { Execution, type RunResult, type SavedRun } from "./Execution";
 import { EditorSettings, type ResponseView } from "../Preferences/EditorSettings";
 import { Select } from "../../components/ui/select";
 import { Collapsible, CollapsibleContent } from "../../components/ui/collapsible";
 import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover, Tab, TabList, TabPanel, Tabs } from "react-aria-components";
-import { ResponseRenderer, type BodyFormat } from "./renderers";
+import { JsonRenderer, ResponseRenderer, type BodyFormat } from "./renderers";
 import { BodyViewer } from "./BodyViewer";
 import { IMAGE_LIMIT, VIEW_LIMIT, formatBytes, useBody, useBytes, useImage, viewed } from "./useBody";
 import { HexView } from "./HexView";
@@ -21,6 +21,14 @@ import { Outcome } from "./Outcome";
 import { Timing } from "./Timing";
 import { endTiming } from "../Workbench/timing";
 import { bodyFileName } from "./bodyFile";
+import { ArchiveView } from "./ArchiveView";
+import { decodeMsgpack, decodeProtobuf, sniff, typedAs, type Special } from "./structured";
+
+/** pdf.js is large, so it loads only when a PDF is shown. */
+const PdfView = lazy(() => import("./PdfView"));
+const JSON_LANGUAGE = new JsonRenderer().language;
+/** The format picker's label for a body's own view. */
+const SPECIAL_LABEL: Record<Special, string> = { pdf: "Preview", archive: "Contents", protobuf: "Decoded", msgpack: "Decoded" };
 
 /** Pretty-printing runs in the page; past this size it would stall the UI, so Raw is shown instead. */
 const PRETTY_LIMIT = 8 * 1024 * 1024;
@@ -37,7 +45,7 @@ export function ResponsePane({ document, minimized = false, onToggleMinimized }:
   // Wrap, tab and body format are preferences (EditorSettings, saved on this device), so they survive this pane
   // unmounting (leaving for Settings, switching tabs) and restarts.
   const editorSettings = useService(EditorSettings);
-  const { responseWrap: wrap, responseView: view, responseFormat: format } = useSignal(editorSettings.state);
+  const { responseWrap: wrap, responseView: view, responseFormat: format, history } = useSignal(editorSettings.state);
   const setWrap = (next: boolean) => editorSettings.set({ responseWrap: next });
   const setView = (next: string) => editorSettings.set({ responseView: next as ResponseView });
   const setFormat = (next: BodyFormat) => editorSettings.set({ responseFormat: next });
@@ -61,27 +69,43 @@ export function ResponsePane({ document, minimized = false, onToggleMinimized }:
   const viewer = useRef<EditorView | null>(null);
   const hexFind = useRef<(() => void) | null>(null);
   // What the viewer shows: the decoded body when Rust undid a Content-Encoding. `whole` is false when that stopped at the limit.
-  const { size, whole } = viewed(response);
+  const { path: shownBody, size, whole } = viewed(response);
   const previewable = body.binary && imageType.startsWith("image/") && size <= IMAGE_LIMIT && whole;
+  // A binary body's bytes are read for Hex and for its own view; only an image on Preview reads them itself.
+  const imageShown = previewable && format !== "hex";
+  const bytes = useBytes(record?.id, response, body.binary && !imageShown);
+  // PDFs and archives by their bytes, Protobuf and MessagePack by Content-Type (they can also read as text).
+  const special = previewable ? null : body.binary ? sniff(bytes.bytes, contentType) : typedAs(contentType);
   const formats: { value: BodyFormat; label: string }[] = body.binary
-    ? previewable ? [{ value: "rendered", label: "Preview" }, { value: "hex", label: "Hex" }] : []
-    : renderer.formats;
+    ? previewable ? [{ value: "rendered", label: "Preview" }, { value: "hex", label: "Hex" }]
+      : special ? [{ value: "rendered", label: SPECIAL_LABEL[special] }, { value: "hex", label: "Hex" }] : []
+    : special ? [{ value: "rendered", label: SPECIAL_LABEL[special] }, { value: "raw", label: "Raw" }] : renderer.formats;
   // The choice carries across responses when it applies; otherwise fall back to the renderer's first option.
   const shown = formats.some((option) => option.value === format) ? format : formats[0]?.value ?? "raw";
-  // Binary bodies show as hex, except an image on Preview.
-  const showHex = body.binary && !(previewable && shown === "rendered");
-  const bytes = useBytes(record?.id, response, showHex);
+  // Binary bodies show as hex, except on an image's or a PDF's or archive's own view.
+  const showHex = body.binary && !((previewable || special) && shown === "rendered");
   // An image loads only while Preview shows it.
-  const image = useImage(record?.id, response, contentType, body.binary && !showHex);
+  const image = useImage(record?.id, response, contentType, imageShown);
+  // Protobuf and MessagePack as JSON-like text, from the bytes (a text body's UTF-8 gives them back exactly).
+  const decoded = useMemo(() => {
+    if (shown !== "rendered" || (special !== "protobuf" && special !== "msgpack")) return null;
+    const source = body.binary ? bytes.bytes : body.complete ? new TextEncoder().encode(body.text) : null;
+    if (!source) return null;
+    try {
+      return { text: special === "protobuf" ? decodeProtobuf(source) : decodeMsgpack(source), error: null };
+    } catch (error) {
+      return { text: null, error: `${error instanceof Error ? error.message : String(error)} Choose ${body.binary ? "Hex" : "Raw"} to see the bytes.` };
+    }
+  }, [shown, special, body.binary, body.complete, body.text, bytes.bytes]);
   // Pretty and Rendered need the whole body; until it's in, or when it's too large to format, show Raw.
-  const effective = shown !== "raw" && (!body.complete || body.text.length > PRETTY_LIMIT) ? "raw" : shown;
+  const effective = special ? shown : shown !== "raw" && (!body.complete || body.text.length > PRETTY_LIMIT) ? "raw" : shown;
   const pretty = useMemo(() => effective === "pretty" ? renderer.pretty(body.text) : null, [effective, renderer, body.text]);
   // Rendering reparses the page, so do it once per body rather than on every toolbar change.
   const rendered = useMemo(() => effective === "rendered" && renderer.render ? renderer.render(body.text, call?.request.url) : null, [effective, renderer, body.text, call?.request.url]);
   // The viewer stopped at its limit: text read that far, or hex of a body longer than it.
-  const truncated = showHex ? size > VIEW_LIMIT || !whole : !body.binary && body.done && !body.complete && !body.error;
+  const truncated = body.binary ? !imageShown && (size > VIEW_LIMIT || !whole) : body.done && !body.complete && !body.error;
   // The text viewer is on screen, so its find panel can open.
-  const searchable = showHex ? !!bytes.bytes : !body.binary && !!response?.body && size > 0 && body.loaded > 0 && !rendered;
+  const searchable = showHex ? !!bytes.bytes : decoded ? !!decoded.text : !body.binary && !!shownBody && size > 0 && body.loaded > 0 && !rendered && !special;
   const find = () => {
     if (showHex) return hexFind.current?.();
     if (!viewer.current) return;
@@ -123,7 +147,8 @@ export function ResponsePane({ document, minimized = false, onToggleMinimized }:
         </span>}
         {running && <span role="status" className="text-xs text-muted">Sending…</span>}
         {record?.result?.success && <span className="text-xs text-muted" role="status">Passed</span>}
-        {record && !running && record.version !== version && <span className="text-xs text-muted">Source changed since this run</span>}
+        {record?.at ? <span className="text-xs text-muted">From {new Date(record.at).toLocaleString()}</span>
+          : record && !running && record.version !== version && <span className="text-xs text-muted">Source changed since this run</span>}
         {calls.length > 1 && (
           <Select aria-label="Response entry" value={String(position)} onChange={(value) => setSelected(Number(value))}
             options={calls.map((item, index) => ({ value: String(index), label: `Request ${item.entry.index}${item.entry.calls.length > 1 ? `, call ${item.index + 1}` : ""} · ${item.response.status}` }))} />
@@ -135,13 +160,16 @@ export function ResponsePane({ document, minimized = false, onToggleMinimized }:
           <Tab id="timing" className="response-tab">Timing</Tab>
           <Tab id="tests" className="response-tab">Tests</Tab>
         </TabList>}
+        {history && !document.untitled && <HistoryMenu path={document.path} disabled={running} className={response ? "" : "ml-auto"}
+          onOpen={(id) => void execution.openHistory(document.path, id).catch((error) => workbench.toast(String(error), { variant: "negative" }))}
+          onError={(error) => workbench.toast(error, { variant: "negative" })} />}
         {view === "body" && response?.body && <BodyActions searchable={searchable} onFind={find} wrap={wrap} onWrap={setWrap} body={body}
           onCopy={() => void copy()} encoding={response.decoded?.encoding ?? null} onSave={(decoded) => void save(decoded)} />}
-        {!expanded && onToggleMinimized && <button type="button" className={`collection-action ${response ? "" : "ml-auto"}`} aria-pressed={minimized}
+        {!expanded && onToggleMinimized && <button type="button" className={`collection-action ${response || (history && !document.untitled) ? "" : "ml-auto"}`} aria-pressed={minimized}
           aria-label={minimized ? "Restore response panel" : "Minimize response panel"} data-tooltip={minimized ? "Restore" : "Minimize"} onClick={onToggleMinimized}>
           {minimized ? <ChevronUp size={14} aria-hidden="true" /> : <Minus size={14} aria-hidden="true" />}
         </button>}
-        <button type="button" className={`collection-action ${!response && (expanded || !onToggleMinimized) ? "ml-auto" : ""}`} aria-pressed={expanded} aria-label={expanded ? "Restore response panel" : "Expand response panel"} data-tooltip={expanded ? "Restore (Esc)" : "Expand"} onClick={() => toggle(!expanded)}>
+        <button type="button" className={`collection-action ${!response && !(history && !document.untitled) && (expanded || !onToggleMinimized) ? "ml-auto" : ""}`} aria-pressed={expanded} aria-label={expanded ? "Restore response panel" : "Expand response panel"} data-tooltip={expanded ? "Restore (Esc)" : "Expand"} onClick={() => toggle(!expanded)}>
           {expanded ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
         </button>
       </header>
@@ -153,15 +181,23 @@ export function ResponsePane({ document, minimized = false, onToggleMinimized }:
           <TabPanel id="body" className="flex min-h-0 flex-1 flex-col">
             {response.undecoded && <p className="border-b border-border px-4 py-2 text-xs text-muted">{response.undecoded} Showing the bytes as received.</p>}
             {body.error && <p role="alert" className="px-4 py-3 text-sm">{body.error}</p>}
-            {body.binary
+            {!shownBody || size === 0
+              ? <p className="px-4 py-3 text-sm text-muted">{response.notKept ? "This body was over 64 MB, so the response history didn’t keep it." : "Empty response body"}</p>
+              : decoded
+              ? decoded.text !== null
+                ? <BodyViewer viewRef={viewer} key={`${record!.id}:${position}:decoded`} text={decoded.text} wrap={wrap} language={JSON_LANGUAGE} />
+                : <p role="alert" className="px-4 py-3 text-sm">{decoded.error}</p>
+              : body.binary
               ? showHex
                 ? <Loaded what="bytes" error={bytes.error}>{bytes.bytes && <HexView key={`${record!.id}:${position}`} bytes={bytes.bytes} findRef={hexFind} />}</Loaded>
-                : <Loaded what="image" error={image.error}>{image.url && <ImagePreview key={image.url} url={image.url} type={imageType} size={size} />}</Loaded>
-              : !response.body || size === 0
-                ? <p className="px-4 py-3 text-sm text-muted">Empty response body</p>
-                : <Loaded what="body" error={null}>
-                  {(body.loaded > 0 || !!body.error) && (rendered ?? <BodyViewer viewRef={viewer} key={`${record!.id}:${position}:${effective}`} text={effective === "pretty" ? pretty ?? body.text : body.text} wrap={wrap} language={renderer.language} />)}
-                </Loaded>}
+                : imageShown
+                  ? <Loaded what="image" error={image.error}>{image.url && <ImagePreview key={image.url} url={image.url} type={imageType} size={size} />}</Loaded>
+                  : <Loaded what="bytes" error={bytes.error}>{bytes.bytes && (special === "pdf"
+                    ? <Suspense fallback={<p role="status" className="px-4 py-3 text-sm text-muted">Loading PDF…</p>}><PdfView bytes={bytes.bytes} /></Suspense>
+                    : <ArchiveView bytes={bytes.bytes} />)}</Loaded>
+              : <Loaded what="body" error={null}>
+                {(body.loaded > 0 || !!body.error) && (rendered ?? <BodyViewer viewRef={viewer} key={`${record!.id}:${position}:${effective}`} text={effective === "pretty" ? pretty ?? body.text : body.text} wrap={wrap} language={renderer.language} />)}
+              </Loaded>}
             {truncated && <p className="border-t border-border px-4 py-2 text-xs text-muted">
               Showing the first {formatBytes(VIEW_LIMIT)} of {whole ? formatBytes(size) : "the decoded body"}. Save the body to keep all of it.
             </p>}
@@ -180,6 +216,35 @@ export function ResponsePane({ document, minimized = false, onToggleMinimized }:
     </section>
   );
 }
+
+/** The file's response history (Settings › Keep response history): its saved runs, newest first, each opening in the pane. */
+function HistoryMenu({ path, disabled, className, onOpen, onError }: { path: string; disabled: boolean; className: string; onOpen: (id: string) => void; onError: (error: string) => void }) {
+  const execution = useService(Execution);
+  const [runs, setRuns] = useState<SavedRun[] | null>(null);
+  return (
+    <MenuTrigger onOpenChange={(open) => {
+      if (!open) return;
+      setRuns(null);
+      execution.listHistory(path).then(setRuns, (error) => { setRuns([]); onError(String(error)); });
+    }}>
+      <AriaButton className={`collection-action ${className}`} aria-label="Response history" data-tooltip="Earlier responses" isDisabled={disabled}>
+        <History size={14} aria-hidden="true" />
+      </AriaButton>
+      <Popover placement="bottom end" offset={2} className="file-context-popover">
+        <Menu aria-label="Response history" className="file-context-menu" onAction={(key) => onOpen(String(key))}
+          renderEmptyState={() => <p className="px-3 py-2 text-xs text-muted">{runs ? "No earlier responses yet" : "Loading…"}</p>}>
+          {(runs ?? []).map((run) => (
+            <MenuItem key={run.id} id={run.id} className="file-context-item">
+              {new Date(run.at).toLocaleString()} · {run.status ?? "no response"} · {run.success ? "Passed" : run.failure ? failureLabel(run.failure) : "Failed"}
+            </MenuItem>
+          ))}
+        </Menu>
+      </Popover>
+    </MenuTrigger>
+  );
+}
+
+const failureLabel = (kind: string) => kind === "assertion" ? "Assertion failed" : `${kind[0].toUpperCase()}${kind.slice(1)} error`;
 
 /** Save body: one button, or a menu of the decoded body and the bytes as received when Rust undid a Content-Encoding. */
 function SaveButton({ encoding, onSave }: { encoding: string | null; onSave: (decoded: boolean) => void }) {

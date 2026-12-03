@@ -21,7 +21,23 @@ use crate::report::{self, RunResult};
 #[derive(Default)]
 pub struct Runner {
     pub active: Arc<Mutex<HashMap<String, Running>>>,
-    pub runs: Mutex<HashMap<String, tempfile::TempDir>>,
+    pub runs: Mutex<HashMap<String, RunFolder>>,
+}
+
+/// Where a shown run's bodies are: its temporary folder (deleted on release), or a saved run in the response history
+/// (see history.rs; release only forgets it).
+pub enum RunFolder {
+    Temporary(tempfile::TempDir),
+    Kept(std::path::PathBuf),
+}
+
+impl RunFolder {
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Temporary(folder) => folder.path(),
+            Self::Kept(path) => path,
+        }
+    }
 }
 
 /// Cancellation is registered before either sidecar starts.
@@ -84,6 +100,7 @@ pub async fn run_hurl(
     environment: Option<String>,
     to_entry: Option<usize>,
     from_entry: Option<usize>,
+    history: Option<bool>,
 ) -> Result<RunResult, String> {
     if source.len() > 2 * 1024 * 1024 {
         return Err("The source exceeds the 2 MB editor limit.".into());
@@ -127,13 +144,25 @@ pub async fn run_hurl(
         if active.contains_key(&id) || (file.is_some() && active.values().any(|run| run.path == file)) {
             return Err("This file is already running. Cancel it or wait for it to finish.".into());
         }
-        active.insert(id.clone(), Running { path: file, cancel: sender });
+        active.insert(id.clone(), Running { path: file.clone(), cancel: sender });
     }
     let _lease = Lease { active: Arc::clone(&runner.active), id: id.clone() };
     let environment = environment.as_ref().map(|(root, id)| (root.as_path(), id.as_str()));
     let entries = to_entry.map(|to| (from_entry.unwrap_or(1), to));
     let (result, folder) = run_snapshot(directory, &source, environment, entries, &mut cancel).await?;
-    runner.runs.lock().map_err(|_| "Run state unavailable")?.insert(id, folder);
+    // A saved file's run goes into the response history when it's on. Losing that copy never fails the run.
+    let mut result = result;
+    if let (Some(true), Some(file)) = (history, file) {
+        let base = crate::history::base(&app)?;
+        let (run, key) = (folder.path().to_path_buf(), id.clone());
+        let (back, kept) = tauri::async_runtime::spawn_blocking(move || {
+            let kept = crate::history::keep(&base, &file, &key, &result, &run);
+            (result, kept)
+        }).await.map_err(|e| e.to_string())?;
+        if let Err(error) = kept { eprintln!("Response history: {error}"); }
+        result = back;
+    }
+    runner.runs.lock().map_err(|_| "Run state unavailable")?.insert(id, RunFolder::Temporary(folder));
     Ok(result)
 }
 
@@ -286,7 +315,12 @@ pub async fn run_snapshot(
     let report_path = temporary.path().join("report");
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let prepared = match environment {
-        Some((root, id)) => Some(environments::prepare(root, id, temporary.path())?),
+        Some((root, id)) => {
+            // The keychain can block, or ask the user for access, so it's read off the async workers.
+            let (account, name) = (root.to_path_buf(), id.to_string());
+            let keychain = tokio::task::spawn_blocking(move || crate::keychain::values(&account, &name)).await.map_err(|e| e.to_string())??;
+            Some(environments::prepare(root, id, temporary.path(), &keychain)?)
+        }
         None => None,
     };
     let mut arguments: Vec<&OsStr> = Vec::new();

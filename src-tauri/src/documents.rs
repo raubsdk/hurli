@@ -338,6 +338,70 @@ fn case_only(source: &Path, destination: &Path) -> bool {
     source.parent() == destination.parent() && from != to && from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase()
 }
 
+/// The paths the OS last dropped on the window (lib.rs records them), so `import_files` copies only what the user
+/// dropped, whatever the page asks for.
+#[derive(Default)]
+pub struct Dropped(pub std::sync::Mutex<Vec<PathBuf>>);
+
+/// Copies files and folders dropped from the file manager into `directory`, the collection root or a folder in it.
+/// Nothing is replaced: a taken name gets " 2", " 3"… before its extension. Symlinks are skipped. Returns the new
+/// top-level paths.
+#[tauri::command]
+pub async fn import_files(app: tauri::AppHandle, dropped: tauri::State<'_, Dropped>, root: String, directory: String, paths: Vec<String>) -> Result<Vec<String>, String> {
+    let root = regular_path(Path::new(&root))?;
+    let directory = regular_path(Path::new(&directory))?;
+    if !directory.is_dir() || !directory.starts_with(&root) || !app.fs_scope().is_allowed(&directory) {
+        return Err("Drop files on the open collection.".into());
+    }
+    let sources: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+    let allowed = dropped.0.lock().map_err(|_| "Drop state unavailable")?.clone();
+    if sources.is_empty() || sources.iter().any(|source| !allowed.contains(source)) {
+        return Err("Drop the files again.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        sources.iter().map(|source| import(source, &directory).map(|path| path.to_string_lossy().into_owned())).collect()
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Copies `source` into `directory` under a free name.
+pub fn import(source: &Path, directory: &Path) -> Result<PathBuf, String> {
+    let metadata = fs::symlink_metadata(source).map_err(|e| format!("Could not read {}: {e}", source.display()))?;
+    if metadata.file_type().is_symlink() {
+        return Err(format!("{} is a link. Drop what it points to instead.", source.display()));
+    }
+    if metadata.is_dir() && directory.starts_with(source.canonicalize().map_err(|e| e.to_string())?) {
+        return Err("A folder can't be copied into itself.".into());
+    }
+    let name = source.file_name().ok_or("Invalid filename")?;
+    let mut destination = directory.join(name);
+    let stem = if metadata.is_dir() { name.to_string_lossy().into_owned() } else { Path::new(name).file_stem().unwrap_or(name).to_string_lossy().into_owned() };
+    let extension = Path::new(name).extension().filter(|_| !metadata.is_dir()).map(|extension| format!(".{}", extension.to_string_lossy())).unwrap_or_default();
+    for number in 2.. {
+        if fs::symlink_metadata(&destination).is_err() { break; }
+        if number > 1000 { return Err("Too many copies with that name.".into()); }
+        destination = directory.join(format!("{stem} {number}{extension}"));
+    }
+    copy(source, &destination)?;
+    Ok(destination)
+}
+
+/// Copies a file or a folder's contents, never replacing anything; symlinks inside a folder are skipped.
+fn copy(source: &Path, destination: &Path) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("Could not copy {}: {error}", source.display());
+    if fs::symlink_metadata(source).map_err(failed)?.is_dir() {
+        fs::create_dir(destination).map_err(failed)?;
+        for entry in fs::read_dir(source).map_err(failed)?.flatten() {
+            if entry.file_type().is_ok_and(|kind| !kind.is_symlink()) {
+                copy(&entry.path(), &destination.join(entry.file_name()))?;
+            }
+        }
+        return Ok(());
+    }
+    let mut target = fs::OpenOptions::new().write(true).create_new(true).open(destination).map_err(failed)?;
+    std::io::copy(&mut fs::File::open(source).map_err(failed)?, &mut target).map_err(failed)?;
+    Ok(())
+}
+
 /// Recoverable deletions owned by this app session. Each backup is a hidden folder beside the original holding the
 /// deleted file or folder; dropping it (undo period over, or app exit) removes it for good.
 #[derive(Default)]
@@ -397,6 +461,31 @@ pub fn delete_document(app: tauri::AppHandle, pending: tauri::State<'_, DeletedF
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    /// Dropped from the file manager: copies under a free name, folders whole without their symlinks, never into themselves.
+    #[test]
+    pub fn imports_dropped_files_without_replacing_anything() {
+        let outside = tempfile::tempdir().unwrap();
+        let collection = tempfile::tempdir().unwrap();
+        let (outside, collection) = (outside.path().canonicalize().unwrap(), collection.path().canonicalize().unwrap());
+        fs::write(outside.join("a.hurl"), "GET http://a\n").unwrap();
+        fs::create_dir_all(outside.join("folder/nested")).unwrap();
+        fs::write(outside.join("folder/nested/b.hurl"), "b").unwrap();
+        fs::write(collection.join("a.hurl"), "mine").unwrap();
+        assert_eq!(import(&outside.join("a.hurl"), &collection).unwrap(), collection.join("a 2.hurl"));
+        assert_eq!(import(&outside.join("a.hurl"), &collection).unwrap(), collection.join("a 3.hurl"));
+        assert_eq!(fs::read_to_string(collection.join("a.hurl")).unwrap(), "mine");
+        assert_eq!(fs::read_to_string(collection.join("a 2.hurl")).unwrap(), "GET http://a\n");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.join("a.hurl"), outside.join("folder/link.hurl")).unwrap();
+        assert_eq!(import(&outside.join("folder"), &collection).unwrap(), collection.join("folder"));
+        assert_eq!(fs::read_to_string(collection.join("folder/nested/b.hurl")).unwrap(), "b");
+        assert!(!collection.join("folder/link.hurl").exists());
+        assert_eq!(import(&outside.join("folder"), &collection).unwrap(), collection.join("folder 2"));
+        assert!(import(&collection.join("folder"), &collection.join("folder/nested")).unwrap_err().contains("into itself"));
+        #[cfg(unix)]
+        assert!(import(&outside.join("folder/link.hurl"), &collection).unwrap_err().contains("link"));
+    }
 
     /// S6.4 budget: the large sample folder (examples/samples/generate.ts) scans in under 500 ms.
     /// `cargo test --release scan_large_sample -- --ignored --nocapture`

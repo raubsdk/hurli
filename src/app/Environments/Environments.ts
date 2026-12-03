@@ -63,7 +63,7 @@ export class Environments {
   public constructor(protected readonly collections: Collections) {}
 
   public start(): void {
-    this.collections.confirmSave = (document) => this.confirmSave(document);
+    this.collections.confirmSave = (document, ask) => this.confirmSave(document, ask);
     // Rescan when another folder opens, or when the watcher sees files change (its creates, renames, moves and
     // deletes included). Not when the tree merely expands a folder: that changes nothing on disk.
     let root = this.collections.state.get().root;
@@ -105,8 +105,8 @@ export class Environments {
 
   protected namesRequest = 0;
 
-  /** The chosen environment's variable names (never values) into Collections, for `{{` completion. */
-  protected async loadVariables(): Promise<void> {
+  /** The chosen environment's variable names (never values; keychain names included) into Collections, for `{{` completion. */
+  public async loadVariables(): Promise<void> {
     const request = ++this.namesRequest;
     const current = this.current();
     const names = current ? await invoke<string[]>("environment_variable_names", current).catch(() => []) : [];
@@ -124,14 +124,15 @@ export class Environments {
 
   /** Before saving a secrets file git doesn't ignore (or can't vouch for), or a request with a password or token
    *  written in it, say so once per tab. */
-  protected async confirmSave(document: DocumentController): Promise<boolean> {
-    return await this.confirmSecretsFile(document) && await this.confirmCredentials(document);
+  protected async confirmSave(document: DocumentController, ask = true): Promise<boolean> {
+    return await this.confirmSecretsFile(document, ask) && await this.confirmCredentials(document, ask);
   }
 
-  protected async confirmCredentials(document: DocumentController): Promise<boolean> {
+  protected async confirmCredentials(document: DocumentController, ask = true): Promise<boolean> {
     if (document.kind !== "hurl" || !document.parser || this.credentialsWarned.has(document)) return true;
     const entries = await document.parser.project(document.snapshot());
     if (!entries || !hasLiteralCredentials(entries)) return true;
+    if (!ask) return false;
     const ok = await confirm(`“${document.name}” has a password or token written in it, so anyone with the file can read it. A {{variable}} from a secrets file (.env.secrets) keeps it out.`, {
       title: "Save credentials in the file?", kind: "warning", okLabel: "Save anyway", cancelLabel: "Keep editing",
     });
@@ -139,9 +140,10 @@ export class Environments {
     return ok;
   }
 
-  protected async confirmSecretsFile(document: DocumentController): Promise<boolean> {
+  protected async confirmSecretsFile(document: DocumentController, ask = true): Promise<boolean> {
     const status = this.unprotected(document.path);
     if (!status || this.warned.has(document)) return true;
+    if (!ask) return false;
     const ok = await confirm(status === "tracked"
       ? `Git doesn't ignore “${document.name}”, so its secrets could be committed. Add it to .gitignore to keep them out of the repository.`
       : `Hurli can't tell whether git ignores “${document.name}” (git isn't available, or this folder isn't a repository). If it's in a repository, make sure .gitignore covers it.`, {

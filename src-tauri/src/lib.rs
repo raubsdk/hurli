@@ -2,6 +2,8 @@ pub mod decoding;
 pub mod documents;
 pub mod environments;
 pub mod execution;
+pub mod history;
+pub mod keychain;
 pub mod process;
 pub mod report;
 #[cfg(target_os = "macos")]
@@ -27,6 +29,23 @@ pub fn run() {
     builder
         .manage(execution::Runner::default())
         .manage(documents::DeletedFiles::default())
+        .manage(documents::Dropped::default())
+        // Files dropped from the file manager: remember what was dropped, so import_files copies only those. A
+        // webview window reports drops as a window or a webview event depending on the platform, so listen to both.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
+                && let Ok(mut dropped) = window.state::<documents::Dropped>().0.lock()
+            {
+                *dropped = paths.clone();
+            }
+        })
+        .on_webview_event(|webview, event| {
+            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
+                && let Ok(mut dropped) = webview.state::<documents::Dropped>().0.lock()
+            {
+                *dropped = paths.clone();
+            }
+        })
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_persisted_scope::init())
         .plugin(tauri_plugin_dialog::init())
@@ -50,6 +69,13 @@ pub fn run() {
             documents::create_document,
             environments::list_environments,
             environments::environment_variable_names,
+            keychain::keychain_names,
+            keychain::keychain_set,
+            keychain::keychain_remove,
+            history::list_history,
+            history::open_history,
+            history::clear_history,
+            documents::import_files,
             documents::create_folder,
             documents::move_document,
             documents::scan_collection,

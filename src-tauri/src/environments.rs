@@ -6,7 +6,8 @@
 //! - `.env`: variables shared by every environment; `.env.secrets` or `secrets.env`: shared secrets.
 //!
 //! Shared files are read from the collection root, then from the environment's own folder. Precedence, lowest
-//! first: shared variables, environment variables, shared secrets, environment secrets. Rust merges the layers by key
+//! first: shared variables, environment variables, shared secrets, environment secrets, then the environment's
+//! keychain secrets (see keychain.rs). Rust merges the layers by key
 //! into one variables file and one secrets file per run, so Hurl never sees duplicate definitions.
 
 use std::collections::{BTreeMap, HashMap};
@@ -176,9 +177,18 @@ pub async fn environment_variable_names(app: tauri::AppHandle, root: String, env
     if !root.is_dir() || !app.fs_scope().is_allowed(&root) {
         return Err("Open this collection folder again to read its environments.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || variable_names(&root, &environment)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut names = variable_names(&root, &environment);
+        if let Ok(root) = root.canonicalize() {
+            names.extend(crate::keychain::names(&root, &environment).unwrap_or_default());
+            names.sort();
+            names.dedup();
+        }
+        names
+    }).await.map_err(|e| e.to_string())
 }
 
+/// The names the environment's files define (keychain names are added by the command).
 fn variable_names(root: &Path, id: &str) -> Vec<String> {
     let Some(environment) = discover(root).into_iter().find(|environment| environment.id == id) else { return vec![] };
     let mut names: Vec<String> = [&environment.variables, &environment.secrets].into_iter()
@@ -242,12 +252,14 @@ fn display(root: &Path, file: &Path) -> String {
     file.strip_prefix(root).unwrap_or(file).to_string_lossy().into_owned()
 }
 
-/// Resolves `id` by discovering again (the UI never passes paths), merges its layers, and writes `variables.env` and
-/// a private `secrets.env` into `folder`. A key in both keeps the secret, so Hurl sees each name once.
-pub fn prepare(root: &Path, id: &str, folder: &Path) -> Result<Prepared, String> {
+/// Resolves `id` by discovering again (the UI never passes paths), merges its layers with `keychain` (its keychain
+/// secrets, name to value) on top, and writes `variables.env` and a private `secrets.env` into `folder`. A key in both
+/// keeps the secret, so Hurl sees each name once.
+pub fn prepare(root: &Path, id: &str, folder: &Path, keychain: &BTreeMap<String, String>) -> Result<Prepared, String> {
     let environment = discover(root).into_iter().find(|environment| environment.id == id)
         .ok_or_else(|| format!("The environment “{id}” is no longer in this collection. Choose another."))?;
-    let secrets = merge(&environment.secrets, root)?;
+    let mut secrets = merge(&environment.secrets, root)?;
+    secrets.extend(keychain.iter().map(|(name, value)| (name.clone(), format!("{name}={value}"))));
     let mut variables = merge(&environment.variables, root)?;
     variables.retain(|key, _| !secrets.contains_key(key));
     let write = |name: &str, lines: &BTreeMap<String, String>, private: bool| -> Result<Option<PathBuf>, String> {
@@ -380,7 +392,7 @@ pub mod tests {
         ]);
         let base = root.path().canonicalize().unwrap(); // run_hurl canonicalizes; macOS temp folders sit behind /var
         let run = tempfile::tempdir().unwrap();
-        let prepared = prepare(&base, "production", run.path()).unwrap();
+        let prepared = prepare(&base, "production", run.path(), &BTreeMap::new()).unwrap();
         // Environment variables override shared ones; a key that is also a secret leaves the variables file.
         assert_eq!(fs::read_to_string(prepared.variables.unwrap()).unwrap(), "host=prod.example\nlevel=production\n");
         let secrets = prepared.secrets.unwrap();
@@ -394,7 +406,7 @@ pub mod tests {
 
         // A folder's shared file overrides the root's shared file.
         let qa = tempfile::tempdir().unwrap();
-        let prepared = prepare(&base, "environments/qa", qa.path()).unwrap();
+        let prepared = prepare(&base, "environments/qa", qa.path(), &BTreeMap::new()).unwrap();
         assert_eq!(fs::read_to_string(prepared.variables.unwrap()).unwrap(), "host=folder.example\nlevel=qa\n");
 
         // Completion gets names only, variables and secrets together.
@@ -402,9 +414,17 @@ pub mod tests {
         assert!(variable_names(&base, "../outside").is_empty());
 
         let other = tempfile::tempdir().unwrap();
-        assert!(prepare(&base, "../outside", other.path()).unwrap_err().contains("no longer in this collection"));
+        assert!(prepare(&base, "../outside", other.path(), &BTreeMap::new()).unwrap_err().contains("no longer in this collection"));
         fs::write(root.path().join(".env.broken"), "no equals sign\n").unwrap();
-        assert!(prepare(&base, "broken", other.path()).unwrap_err().contains("Line 1 of .env.broken"));
+        assert!(prepare(&base, "broken", other.path(), &BTreeMap::new()).unwrap_err().contains("Line 1 of .env.broken"));
+
+        // Keychain secrets go on top: they replace a file secret or variable of the same name, and are masked.
+        let keyed = tempfile::tempdir().unwrap();
+        let keychain = BTreeMap::from([("token".to_string(), "from-keychain".to_string()), ("level".to_string(), "kept".to_string())]);
+        let prepared = prepare(&base, "production", keyed.path(), &keychain).unwrap();
+        assert_eq!(fs::read_to_string(prepared.variables.unwrap()).unwrap(), "host=prod.example\n");
+        assert_eq!(fs::read_to_string(prepared.secrets.unwrap()).unwrap(), "api_key=\"prod-key\"\nlevel=kept\ntoken=from-keychain\n");
+        assert!(prepared.secret_values.contains(&"from-keychain".to_string()));
     }
 
     #[test]

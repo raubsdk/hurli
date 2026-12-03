@@ -33,6 +33,7 @@ tauri-plugin-persisted-scope = "2"
 flate2 = "1.1.11"
 brotli-decompressor = "6.4.1"
 ruzstd = "0.9.1"
+keyring = { version = "3", features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

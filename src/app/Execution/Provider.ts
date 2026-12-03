@@ -1,6 +1,7 @@
 import { ServiceProvider, type ContainerContract } from "@artisansdk/architect";
 import { Collections } from "../Collections/Collections";
 import { Environments } from "../Environments/Environments";
+import { EditorSettings } from "../Preferences/EditorSettings";
 import type { DocumentController } from "../Editor/DocumentController";
 import { Execution } from "./Execution";
 
@@ -12,7 +13,7 @@ export class Provider extends ServiceProvider {
   protected unsubscribe: (() => void) | null = null;
 
   public register(container: ContainerContract): void {
-    container.singleton(Execution, () => new Execution(() => container.get(Environments).current()));
+    container.singleton(Execution, () => new Execution(() => container.get(Environments).current(), () => container.get(EditorSettings).state.get().history));
   }
 
   public boot(container: ContainerContract): void {

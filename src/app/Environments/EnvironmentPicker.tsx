@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useService, useSignal } from "@artisansdk/architect/react";
 import { useWorkbench } from "@artisansdk/workbench/react";
-import { TriangleAlert } from "lucide-react";
+import { KeyRound, TriangleAlert } from "lucide-react";
 import { Select } from "../../components/ui/select";
 import { Environments } from "./Environments";
 
@@ -31,6 +31,9 @@ export function EnvironmentPicker() {
       <Select aria-label="Environment" className="header-select" value={chosen ? `env:${chosen.id}` : NONE}
         onChange={(value) => environments.select(value === NONE ? null : value.slice("env:".length))}
         options={[{ value: NONE, label: "No environment" }, ...list.map((environment) => ({ value: `env:${environment.id}`, label: environment.label }))]} />
+      {chosen && <button type="button" className="collection-action" aria-label="Keychain secrets" data-tooltip="Keychain secrets for this environment" onClick={() => workbench.openModal("keychain")}>
+        <KeyRound size={14} aria-hidden="true" />
+      </button>}
     </>
   );
 }

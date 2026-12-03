@@ -15,6 +15,8 @@ export interface HurlResponse {
   decoded: { body: string; encoding: string; size: number; complete: boolean } | null;
   /** Why the Content-Encoding couldn't be undone. */
   undecoded: string | null;
+  /** A run from the response history whose body was too large to keep (`body` is then null). */
+  notKept?: boolean;
 }
 
 /** libcurl's phase marks for one call: cumulative microseconds from its start. `appConnect` is 0 without TLS. */
@@ -59,14 +61,46 @@ export interface ExecutionState {
   /** A request card's "View response": the response pane shows that entry (1-based). `seq` repeats a request. */
   focus: { path: string; entry: number; seq: number } | null;
   /** The latest run of each open file. `id` names the run's kept bodies in Rust. */
-  results: Record<string, { id: string; version: number; entries: Entries | null; result: RunResult | null; error: string | null; stop: StopKind | null }>;
+  results: Record<string, RunRecord>;
 }
+
+export interface RunRecord {
+  id: string;
+  version: number;
+  entries: Entries | null;
+  result: RunResult | null;
+  error: string | null;
+  stop: StopKind | null;
+  /** A run reopened from the response history: when it ran, in milliseconds since the epoch. */
+  at?: number;
+}
+
+/** One run in a file's response history (Rust's history.rs), newest first. */
+export interface SavedRun { id: string; at: number; success: boolean; status: number | null; failure: string | null }
 
 export class Execution {
   public readonly state = new Signal<ExecutionState>({ running: {}, focus: null, results: {} });
 
-  /** `environment` gives the chosen environment at send time (see Environments.current). */
-  public constructor(protected readonly environment: () => { root: string; environment: string } | null = () => null) {}
+  /** `environment` gives the chosen environment at send time (see Environments.current); `history` whether runs of
+   *  saved files go into the response history. */
+  public constructor(
+    protected readonly environment: () => { root: string; environment: string } | null = () => null,
+    protected readonly history: () => boolean = () => false,
+  ) {}
+
+  /** The file's saved runs, newest first. */
+  public listHistory(path: string): Promise<SavedRun[]> {
+    return invoke<SavedRun[]>("list_history", { path });
+  }
+
+  /** Shows a saved run in the file's response pane and cards, in place of its latest result. */
+  public async openHistory(path: string, id: string): Promise<void> {
+    if (this.state.get().running[path]) return;
+    const saved = await invoke<{ id: string; at: number; result: RunResult }>("open_history", { path, id });
+    if (this.state.get().running[path]) return void this.release(saved.id);
+    this.release(this.state.get().results[path]?.id);
+    this.state.update((state) => ({ ...state, results: { ...state.results, [path]: { id: saved.id, version: -1, entries: null, result: saved.result, error: null, stop: null, at: saved.at } } }));
+  }
 
   /** Shows `entry` (1-based) of the file's last run in the response pane. */
   public showEntry(path: string, entry: number): void {
@@ -87,9 +121,10 @@ export class Execution {
     try {
       // An untitled request has no file: it runs in its collection root, or a scratch folder without one.
       const environment = this.environment() ?? { root: null, environment: null };
+      const range = { toEntry: entries?.to ?? null, fromEntry: entries?.from ?? null };
       const result = await invoke<RunResult>("run_hurl", document.untitled
-        ? { id, path: null, directory: document.directory, source, ...environment, toEntry: entries?.to ?? null, fromEntry: entries?.from ?? null }
-        : { id, path: document.path, directory: null, source, ...environment, toEntry: entries?.to ?? null, fromEntry: entries?.from ?? null });
+        ? { id, path: null, directory: document.directory, source, ...environment, ...range, history: false }
+        : { id, path: document.path, directory: null, source, ...environment, ...range, history: this.history() });
       this.finish(id, version, result, null);
     } catch (error) {
       this.finish(id, version, null, error instanceof Error ? error.message : String(error));

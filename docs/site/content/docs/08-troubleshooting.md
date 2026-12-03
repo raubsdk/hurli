@@ -33,9 +33,9 @@ Hurli's bundled Hurl engine is missing or couldn't be started. Reinstall Hurli.
 
 ## What Hurli keeps when it closes
 
-When you quit normally, Hurli asks about unsaved changes first. It reopens your folder and tabs the next time it starts. Unsaved edits aren't kept: after a crash or a forced quit, they're lost. Save often, or keep the collection in Git.
+When you quit normally, Hurli asks about unsaved changes first. It reopens your folder and tabs the next time it starts. Edits not yet saved (a new request, or a file [waiting to be saved by hand](/docs/files/#saving)) are lost after a crash or a forced quit. Keep the collection in Git.
 
-Response bodies are kept only while their tab is open, in your system's temporary folder, and deleted when you close the tab or quit.
+Response bodies are kept only while their tab is open, in your system's temporary folder, and deleted when you close the tab or quit. With [response history](/docs/running/#response-history) on, each run of a saved file is also kept in Hurli's data folder until it's dropped or you clear it.
 
 ## Known limits
 

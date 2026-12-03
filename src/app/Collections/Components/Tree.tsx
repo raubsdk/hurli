@@ -1,4 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { DragDropProvider, useDroppable } from "@dnd-kit/react";
 import { Accessibility, Feedback, PointerActivationConstraints, PointerSensor } from "@dnd-kit/dom";
 import { pointerIntersection } from "@dnd-kit/collision";
@@ -22,10 +24,14 @@ const sensors = [PointerSensor.configure({
   preventActivation: () => false,
 })];
 
+/** The folder files dragged in from the file manager would be copied into, while they're over the tree. */
+const ImportTarget = createContext<string | null>(null);
+
 /** A drop region for `directory`. Folders nest, so the deepest region under the pointer wins (priority = depth). */
 function DropDir({ directory, depth, className, children }: { directory: string; depth: number; className?: string; children: ReactNode }) {
   const { ref } = useDroppable({ id: useId(), data: { directory }, collisionPriority: depth, collisionDetector: pointerIntersection });
-  return <div ref={ref} className={className}>{children}</div>;
+  const importing = useContext(ImportTarget) === directory;
+  return <div ref={ref} className={className} data-directory={directory} data-import-target={importing || undefined}>{children}</div>;
 }
 
 type Dragged = { entry: Entry; parent: string }; // a DragSource's data
@@ -122,6 +128,36 @@ export function Tree() {
   }
 
   useEffect(clearHover, [root]);
+
+  // Files dropped from the file manager copy into the folder under the pointer, or the collection's top level when
+  // they're over the tree but no folder. Drops anywhere else are ignored.
+  const [importTarget, setImportTarget] = useState<string | null>(null);
+  useEffect(() => {
+    if (!root || !isTauri()) return;
+    const at = ({ x, y }: { x: number; y: number }) => {
+      const element = window.document.elementFromPoint(x, y);
+      if (!element || !tree.current?.contains(element)) return null;
+      return element.closest<HTMLElement>("[data-directory]")?.dataset.directory || root;
+    };
+    let stop: (() => void) | null = null;
+    let disposed = false;
+    void getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (payload.type === "leave") return setImportTarget(null);
+      const target = at(payload.position.toLogical(window.devicePixelRatio));
+      if (payload.type !== "drop") return setImportTarget(target);
+      setImportTarget(null);
+      if (!target) return;
+      const folder = target === root ? name : target.split(/[\\/]/).pop();
+      collections.importFiles(payload.paths, target).then(
+        (count) => workbench.toast(`Copied ${count === 1 ? "1 item" : `${count} items`} into ${folder}.`, { variant: "positive" }),
+        toastError,
+      );
+    }).then((unlisten) => { if (disposed) unlisten(); else stop = unlisten; });
+    return () => {
+      disposed = true;
+      stop?.();
+    };
+  }, [root]); // eslint-disable-line react-hooks/exhaustive-deps -- one listener per collection
   // The whole collection is loaded up front, but a folder's rows mount only once it has been opened (and stay, so it
   // can animate closed). Mounting every collapsed folder made each state change, like opening a file, re-render the
   // entire collection with its drag hooks.
@@ -215,6 +251,7 @@ export function Tree() {
   }
 
   return (
+    <ImportTarget.Provider value={importTarget}>
     <DragDropProvider
       sensors={sensors}
       // The silhouette replaces dnd-kit's placeholder (hidden in CSS), so there is no slot to animate the drop back to.
@@ -297,5 +334,6 @@ export function Tree() {
       </Popover>
     </div>
     </DragDropProvider>
+    </ImportTarget.Provider>
   );
 }

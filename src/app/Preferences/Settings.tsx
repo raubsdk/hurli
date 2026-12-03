@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { useService, useSignal } from "@artisansdk/architect/react";
+import { invoke } from "@tauri-apps/api/core";
 import { Appearance, type Theme } from "./Appearance";
 import { EditorSettings, fontSizes, type FontSize } from "./EditorSettings";
 import { Select } from "../../components/ui/select";
@@ -13,7 +15,9 @@ export function Settings() {
   const appearance = useService(Appearance);
   const { theme, notice } = useSignal(appearance.state);
   const editor = useService(EditorSettings);
-  const { fontSize, wrap, notice: editorNotice } = useSignal(editor.state);
+  const { fontSize, wrap, autosave, history, notice: editorNotice } = useSignal(editor.state);
+  const [cleared, setCleared] = useState<string | null>(null);
+  const clearHistory = () => invoke("clear_history").then(() => setCleared("Response history cleared."), (error) => setCleared(String(error)));
 
   return (
     <main id="workspace" tabIndex={-1} className="p-6">
@@ -44,7 +48,20 @@ export function Settings() {
           <input type="checkbox" checked={wrap} onChange={(event) => editor.set({ wrap: event.target.checked })} />
           Wrap long lines in requests
         </label>
+        <label className="mt-4 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={autosave} onChange={(event) => editor.set({ autosave: event.target.checked })} />
+          Save automatically
+        </label>
         {editorNotice && <p role="status" className="mt-4 text-sm text-muted">{editorNotice}</p>}
+      </fieldset>
+      <fieldset className="mt-8 max-w-lg border-t border-border pt-6">
+        <legend className="px-1 text-sm font-semibold">Responses</legend>
+        <label className="flex items-center gap-2 text-sm" data-tooltip="Kept on this device, outside your collection: the last 20 runs of each file">
+          <input type="checkbox" checked={history} onChange={(event) => editor.set({ history: event.target.checked })} />
+          Keep response history
+        </label>
+        <button type="button" className="request-button mt-4" onClick={() => void clearHistory()}>Clear response history</button>
+        {cleared && <p role="status" className="mt-4 text-sm text-muted">{cleared}</p>}
       </fieldset>
     </main>
   );

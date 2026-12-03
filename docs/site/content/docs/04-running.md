@@ -1,6 +1,6 @@
 ---
 title: Running requests
-description: Sending files and parts of files, running several at once, time limits, and reading results.
+description: Sending files and parts of files, running several at once, time limits, reading results, and response history.
 ---
 
 Hurli runs your requests with Hurl, the same engine you'd use in a terminal or CI. What passes in Hurli passes there.
@@ -30,7 +30,7 @@ Hurl reports a file's results when the whole run ends, so responses appear toget
 
 The response panel shows the last run of the file in the active tab. Choose a request's response from the list at the top, or press **View response** on its card.
 
-- **Body**: JSON, XML and HTML can be shown as **Pretty** or **Raw**, HTML and SVG can be **Rendered**, and images are previewed. Other binary bodies show as **Hex**, which images also offer. Copy or save the body from the toolbar.
+- **Body**: JSON, XML and HTML can be shown as **Pretty** or **Raw**, HTML and SVG can be **Rendered**, and images and PDFs are previewed. Archives list their contents, and Protobuf and MessagePack are decoded. Other binary bodies show as **Hex**, which all of these also offer. Copy or save the body from the toolbar.
 - **Headers**, **Timing**, **Tests**.
 
 Drag the divider to resize the panel, or expand it to fill the window; <kbd>Esc</kbd> puts it back.
@@ -64,6 +64,31 @@ Binary bodies show offsets, hex bytes and their ASCII side by side.
 - <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>C</kbd> copies the selection as hex, for example `89 50 4e 47`.
 - <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>F</kbd> finds hex bytes or text. <kbd>Enter</kbd> goes to the next match, <kbd>Shift</kbd>+<kbd>Enter</kbd> to the previous one.
 
+### PDFs and archives
+
+A PDF shows its pages under **Preview**. Pages are drawn as pictures, so links in them don't work and nothing in the PDF runs. Up to 500 pages are shown.
+
+A zip, tar or gzip file (including `.tar.gz`) shows its **Contents**: each file's name, size and date. Nothing is extracted. Up to 5,000 entries are listed.
+
+Hurli recognises both by their bytes, so they work whatever `Content-Type` the server sends.
+
+### Protobuf and MessagePack
+
+A body sent as `application/x-protobuf`, `application/protobuf` or `application/msgpack` (and their variants) can be shown **Decoded**, as JSON-style text you can search.
+
+- MessagePack decodes in full. Large integers keep every digit, and timestamps show as dates.
+- Protobuf decodes without its `.proto` schema, like `protoc --decode_raw`: fields are named by number, and a field that repeats becomes a list. Text fields show as text, embedded messages as nested objects, and other bytes as hex.
+
+## Response history
+
+To look back at earlier responses, turn on **Settings › Responses › Keep response history**. Each run of a saved file is then kept, and the history button in the response toolbar lists that file's runs, newest first, with their status. Choose one to show it in the response panel and on the cards; the toolbar shows when it ran.
+
+- History is kept on this computer, in Hurli's own data folder, never in your collection.
+- Each file keeps its last 20 runs, and all files together at most 1 GB; the oldest go first. A response body over 64 MB isn't kept.
+- Secret values are already `***` in what's kept, but response bodies are kept as received.
+- A renamed or moved file starts a new history. New requests that haven't been saved have none.
+- **Clear response history** in Settings deletes all of it.
+
 ## Large responses
 
 | Size | What you see |
@@ -74,3 +99,4 @@ Binary bodies show offsets, hex bytes and their ASCII side by side.
 | Images up to 32 MB | Previewed |
 | Binary | Hex, up to 64 MB |
 | Compressed | Decoded up to 64 MB for viewing; saving the decoded body keeps all of it |
+| PDFs, archives, Protobuf, MessagePack | Read up to 64 MB; a larger zip can't be listed, so save it instead |

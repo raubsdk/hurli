@@ -480,3 +480,14 @@ span.http-method, .http-method .select-trigger > :not(svg), .select-item.http-me
 /* Tab reordering: the dragged tab dims and the strip holds the grabbing cursor. */
 .request-tab[data-dragging] { opacity: .6; }
 [data-tabs-dragging], [data-tabs-dragging] * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+/* Archive contents (ArchiveView): the name column takes the room; sizes and dates line up on the right. */
+.archive-list { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; text-align: left; }
+.archive-list :is(th, td) { padding: 4px 16px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.archive-list thead th { position: sticky; top: 0; z-index: 1; background: var(--background); }
+.archive-list th[scope="row"] { width: 100%; font-family: var(--font-mono); font-weight: normal; }
+.archive-list td { text-align: right; font-variant-numeric: tabular-nums; }
+/* PDF pages (PdfView): white paper on the surface colour, as wide as the pane up to a readable width. */
+.pdf-view { display: flex; flex: 1; flex-direction: column; align-items: center; gap: 16px; min-height: 0; overflow: auto; padding: 16px; background: var(--surface); }
+.pdf-page { width: 100%; max-width: 900px; height: auto; background: white; box-shadow: 0 0 0 1px var(--border); }
+/* Files dragged in from the file manager: the folder they'd be copied into. */
+[data-import-target] { border-radius: 4px; background: var(--selected); }
