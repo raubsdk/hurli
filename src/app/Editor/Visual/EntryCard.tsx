@@ -142,7 +142,7 @@ export function EntryCard({ document, entry, problem, onEditInRaw, isNew = false
             <Tabs defaultSelectedKey={view?.tab ?? "headers"} onSelectionChange={(tab) => { if (view) view.tab = tab; }} className="mt-3">
               <TabList aria-label={`Request ${entry.index + 1} sections`} className="response-tabs">
                 <Tab id="headers" className="response-tab">Headers{entry.headers.length ? ` (${entry.headers.length})` : ""}</Tab>
-                <Tab id="params" className="response-tab">Params{(entry.params.length + entry.urlParams.length) ? ` (${entry.params.length + entry.urlParams.length})` : ""}</Tab>
+                <Tab id="params" className="response-tab">Params{entry.params.length ? ` (${entry.params.length})` : ""}</Tab>
                 <Tab id="auth" className="response-tab">Auth{authOf(entry).type !== "none" ? " •" : ""}</Tab>
                 <Tab id="body" className="response-tab">Body{entry.body || entry.formSection || entry.multipartSection ? " •" : ""}</Tab>
                 <Tab id="captures" className="response-tab">Captures{entry.captures.length ? ` (${entry.captures.length})` : ""}</Tab>

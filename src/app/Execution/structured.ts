@@ -199,14 +199,19 @@ function parseMessage(bytes: Uint8Array): Map<string, Value> | null {
   return parse(fields, null) && fields.size ? fields : null;
 }
 
-/** Text when it reads as text, a message when it parses as one, otherwise hex. */
+/**
+ * Plain text (no control characters) stays text, since short text often parses as a message too ("hi" is field 13).
+ * Otherwise a message when it parses as one: a nested message whose first field is #1 text starts with "\n", so text
+ * with line breaks or tabs comes only after that. Then hex.
+ */
 function delimited(bytes: Uint8Array): Value {
   if (!bytes.length) return "";
-  try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    if (!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) return text;
-  } catch { /* not UTF-8 */ }
-  return parseMessage(bytes) ?? hex(bytes);
+  let text: string | null = null;
+  try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { /* not UTF-8 */ }
+  if (text !== null && !/[\u0000-\u001f\u007f]/.test(text)) return text;
+  const message = parseMessage(bytes);
+  if (message) return message;
+  return text !== null && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text) ? text : hex(bytes);
 }
 
 export interface ArchiveEntry {

@@ -100,3 +100,12 @@ test("the response pane expands to the window and Escape puts it back", async ({
   await page.keyboard.press("Escape");
   await expect(pane).not.toHaveAttribute("data-expanded");
 });
+
+test("a PDF previews its pages (a replaced load's abort doesn't win over the one that finished)", async ({ page }) => {
+  // One blank page; pdf.js rebuilds the missing cross-reference table, as it would for a real file.
+  const pdf = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
+  await open(page, { results: { run_hurl: run("https://example.com/a.pdf", { headers: { "Content-Type": "application/pdf" }, size: pdf.length, binary: true }) }, bodies: { "store/a": pdf } });
+  await send(page);
+  await expect(page.getByRole("img", { name: "Page 1 of 1" })).toBeVisible();
+  await expect(page.getByText("can't be shown")).toHaveCount(0);
+});

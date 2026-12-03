@@ -21,7 +21,7 @@ Each request in the file is a card. The card's header shows its number, method a
 
 Inside the card, the method and URL are at the top. The URL includes the enabled query parameters, so you can edit it as one line. Below are tabs:
 
-- **Headers**, **Params**: rows you can add, edit, remove, or turn off. A row that's off is kept in the file as a `#~` comment, so turning it back on restores it exactly.
+- **Headers**, **Params**: rows you can add, edit, remove, or turn off. A row that's off is kept in the file as a `#~` comment, so turning it back on restores it exactly. **Params** lists the `[Query]` section; parameters written in the URL itself are edited in the URL.
 - **Auth**: None, Basic, Bearer token, API key, Digest, NTLM or Negotiate. A password or token typed in as is (not a `{{variable}}`) gets a warning mark, and saving the file asks first.
 - **Body**: None, JSON, GraphQL, Text, Form or Multipart. A GraphQL body is a query, optionally followed by a `variables { … }` block of JSON.
 - **Captures**: values to take from the response for later requests, such as `token: jsonpath "$.token"`. Type a new one as text; once added, its query and filters use the same pickers as assertions.

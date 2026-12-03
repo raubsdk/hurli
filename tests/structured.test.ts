@@ -17,6 +17,9 @@ test("Protobuf decodes without a schema: numbers, text, nested messages, repeate
   const message = bytes([0x08, 0x96, 0x01, 0x12, 0x07], "testing", [0x1a, 0x03, 0x08, 0x96, 0x01, 0x20, 0x01, 0x20, 0x02, 0x2a, 0x02, 0xff, 0x00]);
   expect(JSON.parse(decodeProtobuf(message))).toEqual({ 1: 150, 2: "testing", 3: { 1: 150 }, 4: [1, 2], 5: "ff 00" });
   expect(JSON.parse(decodeProtobuf(bytes([0x12, 0x02], "hi")))).toEqual({ 2: "hi" }); // text, not a message that happens to parse
+  // A nested message whose first field is #1 text starts with "\n": still a message. Multi-line text stays text.
+  expect(JSON.parse(decodeProtobuf(bytes([0x1a, 0x0b, 0x0a, 0x09], "Arlington")))).toEqual({ 3: { 1: "Arlington" } });
+  expect(JSON.parse(decodeProtobuf(bytes([0x12, 0x05], "a\nb c")))).toEqual({ 2: "a\nb c" });
   expect(() => decodeProtobuf(bytes([0x00, 0x01]))).toThrow("isn't a Protobuf message");
 });
 

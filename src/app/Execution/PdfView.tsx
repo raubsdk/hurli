@@ -22,13 +22,18 @@ export default function PdfView({ bytes }: { bytes: Uint8Array }) {
     setError(null);
     // pdf.js takes ownership of the buffer it's given, and the hex view still reads these bytes.
     const task = getDocument({ data: bytes.slice(), enableXfa: false });
+    // A replaced load (new bytes, or React re-running the effect) rejects with "Loading aborted"; ignore it.
+    let current = true;
     task.promise
       .then(async (document) => {
         const first = (await document.getPage(1)).getViewport({ scale: 1 });
-        setPdf({ document, ratio: first.width / first.height });
+        if (current) setPdf({ document, ratio: first.width / first.height });
       })
-      .catch((reason: unknown) => setError(`This PDF can't be shown: ${reason instanceof Error ? reason.message : String(reason)}`));
-    return () => void task.destroy();
+      .catch((reason: unknown) => { if (current) setError(`This PDF can't be shown: ${reason instanceof Error ? reason.message : String(reason)}`); });
+    return () => {
+      current = false;
+      void task.destroy();
+    };
   }, [bytes]);
   if (error) return <p role="alert" className="px-4 py-3 text-sm">{error}</p>;
   if (!pdf) return <p role="status" className="px-4 py-3 text-sm text-muted">Loading PDF…</p>;

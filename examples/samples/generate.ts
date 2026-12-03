@@ -104,7 +104,7 @@ for (const [name, text] of Object.entries(requests)) {
 }
 
 // One file per response sample, against server.ts.
-const responses = { "json-10k": "10 KB JSON", "json-5m": "5 MB JSON", "text-50m": "50 MB text", "bytes-200m": "200 MB, past the view limit", "png-20m": "20 MB PNG" };
+const responses = { "json-10k": "10 KB JSON", "json-5m": "5 MB JSON", "text-50m": "50 MB text", "bytes-200m": "200 MB, past the view limit", "png-20m": "20 MB PNG", "protobuf": "Protobuf, binary", "protobuf-text": "Protobuf of text fields only, which arrives as text", "msgpack": "MessagePack" };
 for (const [route, label] of Object.entries(responses)) {
   write(join(here, "responses", `${route}.hurl`), `# ${label} (run examples/samples/server.ts first)\nGET http://localhost:8787/${route}\nHTTP 200\n`);
 }

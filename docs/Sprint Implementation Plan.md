@@ -364,6 +364,8 @@ Built at the user's request from the deferred list. **Acceptance pending:** `car
 - **Protobuf and MessagePack** (`structured.ts`): bodies whose Content-Type names them get a **Decoded** format, JSON-like text in the response viewer with Find: MessagePack fully (big integers exact, timestamps as ISO dates), Protobuf without a schema like `protoc --decode_raw` (fields by number, repeated fields as lists, text, nested messages or hex for length-delimited fields).
 - **PDF and archive previews.** PDFs (by their `%PDF-` signature) get **Preview**, drawn page by page with pdf.js (user decision over the native viewer; `pdfjs-dist` legacy build, loaded only when a PDF shows; pages draw as they scroll near, first 500 pages, no PDF scripts or links). Zip (ZIP64 included), tar and gzip (a .tar.gz lists its tar) get **Contents**: names, sizes and dates (`ArchiveView`, first 5,000 rows; gzip output read up to 256 MB). Bodies are read up to the 64 MB viewer limit, so a larger zip can't be listed. Test: `tests/structured.test.ts`.
 
+- **Params tab (user decision, 3 December):** lists only the `[Query]` section's rows. Query pairs written in the URL no longer show there as "in URL" rows; they're edited in the URL bar, which already shows the URL as sent.
+
 ## Quality gates and scope control
 
 Tests should accompany the relevant implementation work; their execution remains subject to the explicit-instruction rule above. Review acceptance at sprint boundaries and carry incomplete work visibly into the next estimate.

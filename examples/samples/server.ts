@@ -4,7 +4,7 @@
  *
  *   bun examples/samples/server.ts
  */
-import { json, MB, png, text } from "./payloads";
+import { json, MB, msgpack, png, protobuf, protobufText, text } from "./payloads";
 
 const routes: Record<string, [string, () => string | Buffer]> = {
   "/json-10k": ["application/json", () => json(10 * 1024)],
@@ -12,6 +12,9 @@ const routes: Record<string, [string, () => string | Buffer]> = {
   "/text-50m": ["text/plain; charset=utf-8", () => text(50 * MB)],
   "/bytes-200m": ["application/octet-stream", () => Buffer.alloc(200 * MB, 0x61)],
   "/png-20m": ["image/png", () => png(20 * MB)],
+  "/protobuf": ["application/x-protobuf", protobuf],
+  "/protobuf-text": ["application/x-protobuf", protobufText],
+  "/msgpack": ["application/msgpack", msgpack],
 };
 const cache = new Map<string, string | Buffer>();
 

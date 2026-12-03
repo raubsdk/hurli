@@ -14,8 +14,8 @@ const nouns = { headers: "header", params: "parameter", captures: "capture", for
 /**
  * Header, query-param or capture rows of one request, in source order. Duplicates are separate rows. The leftmost toggle
  * disables a row by commenting its line out with Hurli's `#~ ` marker (see projection.ts), and enables it by removing
- * the marker, so the file stays the only record. A URL query pair can't be commented out, so disabling one moves it
- * into [Query] as a disabled line (enabling it then leaves it there: Hurl sends [Query] params in the query string).
+ * the marker, so the file stays the only record. Params are the [Query] section's rows only: pairs written in the URL
+ * are edited in the URL bar (user decision, 3 December).
  */
 export function RowsEditor({ document, entry, list, view }: { document: DocumentController; entry: EntryProjection; list: Exclude<RowList, "url" | "asserts">; view?: CardView }) {
   const rows = { headers: entry.headers, params: entry.params, captures: entry.captures, form: entry.form, multipart: entry.multipart }[list];
@@ -41,26 +41,6 @@ export function RowsEditor({ document, entry, list, view }: { document: Document
   };
   return (
     <div className="visual-rows" role="table" aria-label={list === "headers" ? "Headers" : list === "captures" ? "Captures" : list === "form" ? "Form fields" : "Query parameters"}>
-      {list === "params" && entry.urlParams.map((param, index) => (
-        <div key={`url-${index}`} role="row" className="visual-row">
-          <span role="cell" className="flex items-center">
-            <input type="checkbox" className="visual-toggle" checked disabled={disabled}
-              aria-label={`Disable URL parameter ${param.key.text}`} data-tooltip={"Disable"}
-              onChange={() => void document.applyVisual({ kind: "toggle", entry: entry.index, list: "url", row: index })} />
-          </span>
-          <span role="cell" className="contents"><SourceField label={`URL parameter ${index + 1} name`} value={param.key.text} disabled={disabled}
-            onChange={(value) => document.applyVisual({ kind: "cell", entry: entry.index, list: "url", row: index, part: "key", value })} /></span>
-          <span role="cell" className="contents"><SourceField label={`URL parameter ${index + 1} value`} value={param.value.text} disabled={disabled}
-            onChange={(value) => document.applyVisual({ kind: "cell", entry: entry.index, list: "url", row: index, part: "value", value })} /></span>
-          <span role="cell" className="flex items-center">
-            <span className="visual-badge" data-tooltip="Written in the URL's query string; edits change the URL">in URL</span>
-            <button type="button" className="collection-action" aria-label={`Remove URL parameter ${param.key.text}`} data-tooltip="Remove parameter from the URL" disabled={disabled}
-              onClick={() => void document.applyVisual({ kind: "remove", entry: entry.index, list: "url", row: index })}>
-              <X size={14} aria-hidden="true" />
-            </button>
-          </span>
-        </div>
-      ))}
       {rows.map((row, index) => (
         <div key={index} role="row" className="visual-row" data-row-disabled={!row.enabled || undefined}>
           <span role="cell" className="flex items-center">
@@ -105,7 +85,7 @@ export function RowsEditor({ document, entry, list, view }: { document: Document
           </span>
         </div>
       )}
-      {!rows.length && !(list === "params" && entry.urlParams.length) && disabled && <p className="px-1 text-xs text-muted">No {noun}s.</p>}
+      {!rows.length && disabled && <p className="px-1 text-xs text-muted">No {noun}s.</p>}
     </div>
   );
 }
