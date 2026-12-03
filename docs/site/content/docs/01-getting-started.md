@@ -17,6 +17,12 @@ Download the installer for your platform from the [downloads page](/downloads/).
 
 You don't need Hurl installed. Hurli includes Hurl.
 
+## Updates
+
+From version 0.3.0, Hurli checks for a new version when it starts and offers **Install and restart** when there is one. It asks about unsaved edits first. **Check for updates** in the command palette (or **Hurli › Check for Updates…** on macOS) checks any time. To stop the check at startup, turn off **Settings › Updates › Check for updates when Hurli starts**. The check asks GitHub for the latest release; nothing else is sent.
+
+Updates are signed, and Hurli installs only an update whose signature matches. On Linux, only the AppImage updates itself: with the `.deb` or `.rpm`, download the new version from the downloads page.
+
 ## Open a collection
 
 1. Choose **Open folder** (<kbd>⌘O</kbd> on macOS, <kbd>Ctrl+O</kbd> on Windows and Linux) and pick a folder.

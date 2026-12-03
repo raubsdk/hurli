@@ -1,7 +1,7 @@
 import { Plugin, type Workbench } from "@artisansdk/workbench";
 import { isTauri } from "@tauri-apps/api/core";
 import { Menu } from "@tauri-apps/api/menu";
-import { Code2, FilePlus2, FileSearch, FlaskConical, FolderOpen, Monitor, Moon, Play, Save, Scale, Search, Settings2, Sun, TextWrap, X } from "lucide-react";
+import { Code2, Download, FilePlus2, FileSearch, FlaskConical, FolderOpen, Monitor, Moon, Play, Save, Scale, Search, Settings2, Sun, TextWrap, X } from "lucide-react";
 import { CommandPalette } from "../Workbench/CommandPalette";
 import { FilePicker } from "../Workbench/FilePicker";
 import { timings } from "../Workbench/timing";
@@ -15,6 +15,7 @@ import { Appearance, type Theme } from "../Preferences/Appearance";
 import { EditorSettings } from "../Preferences/EditorSettings";
 import { Collections } from "../Collections/Collections";
 import { Execution } from "../Execution/Execution";
+import { checkForUpdates } from "./updates";
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -61,6 +62,7 @@ export class WorkspacePlugin extends Plugin {
     workbench.modal({ id: "keychain", label: "Keychain secrets", component: KeychainSecrets });
     workbench.command({ id: "licenses", label: "Open source licenses", icon: <Scale size={16} />, keywords: ["compliance", "legal", "notices", "third-party", "credits"], run: () => workbench.openModal("licenses") });
     workbench.command({ id: "commands", label: "Show commands", run: () => workbench.openModal("commands") });
+    workbench.command({ id: "updates.check", icon: <Download size={16} />, label: "Check for updates", keywords: ["update", "upgrade", "version", "new"], run: () => void checkForUpdates(workbench, this.collections, false) });
     // A measuring aid for the S6.4 budgets, for development builds only.
     if (import.meta.env.DEV) workbench.command({
       id: "timings",
@@ -144,7 +146,13 @@ export class WorkspacePlugin extends Plugin {
     };
     window.addEventListener("keydown", onKey, true);
     if (isTauri() && isMac) void this.installMenu(workbench).catch((error) => console.error("Hurli menu unavailable:", error));
-    return () => window.removeEventListener("keydown", onKey, true);
+    // Released builds look for an update shortly after starting, unless Settings › Updates says not to.
+    const updates = isTauri() && !import.meta.env.DEV && this.editor.state.get().checkUpdates
+      ? setTimeout(() => void checkForUpdates(workbench, this.collections, true), 5000) : undefined;
+    return () => {
+      clearTimeout(updates);
+      window.removeEventListener("keydown", onKey, true);
+    };
   }
 
   /**
@@ -155,7 +163,7 @@ export class WorkspacePlugin extends Plugin {
     const run = (command: string) => () => workbench.runCommand(command);
     const menu = await Menu.new({
       items: [
-        { text: "Hurli", items: [{ item: { About: null } }, { item: "Separator" }, { item: "Services" }, { item: "Separator" }, { item: "Hide" }, { item: "HideOthers" }, { item: "ShowAll" }, { item: "Separator" }, { item: "Quit" }] },
+        { text: "Hurli", items: [{ item: { About: null } }, { text: "Check for Updates…", action: run("updates.check") }, { item: "Separator" }, { item: "Services" }, { item: "Separator" }, { item: "Hide" }, { item: "HideOthers" }, { item: "ShowAll" }, { item: "Separator" }, { item: "Quit" }] },
         { text: "File", items: [
           { text: "New Request", accelerator: "Cmd+N", action: run("request.new") },
           { text: "Open Folder…", accelerator: "Cmd+O", action: run("file.open") },

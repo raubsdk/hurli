@@ -46,3 +46,6 @@ playwright-report
 # Coverage (task test:coverage, task test:ui:coverage)
 .nyc_output
 coverage
+
+# Updater signing key (TAURI_SIGNING_PRIVATE_KEY_PATH in .env). Never commit the private key.
+updater.key

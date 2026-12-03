@@ -19,10 +19,12 @@ export interface EditorPreferences {
   autosave: boolean;
   /** Keep each run of a saved file in Hurli's app data (Rust's history.rs). */
   history: boolean;
+  /** Look for a newer Hurli when it starts (Workspace/updates.ts). */
+  checkUpdates: boolean;
 }
 
 const storageKey = "hurli.editor";
-const defaults: EditorPreferences = { fontSize: 13, wrap: false, mode: "raw", responseWrap: true, responseView: "body", responseFormat: "rendered", autosave: true, history: false };
+const defaults: EditorPreferences = { fontSize: 13, wrap: false, mode: "raw", responseWrap: true, responseView: "body", responseFormat: "rendered", autosave: true, history: false, checkUpdates: true };
 const views: ResponseView[] = ["body", "headers", "timing", "tests"];
 const formats: ResponseFormat[] = ["rendered", "pretty", "raw", "hex"];
 
@@ -46,6 +48,7 @@ export class EditorSettings {
         responseFormat: formats.includes(saved.responseFormat) ? saved.responseFormat : defaults.responseFormat,
         autosave: typeof saved.autosave === "boolean" ? saved.autosave : defaults.autosave,
         history: typeof saved.history === "boolean" ? saved.history : defaults.history,
+        checkUpdates: typeof saved.checkUpdates === "boolean" ? saved.checkUpdates : defaults.checkUpdates,
         notice: null,
       });
     } catch {

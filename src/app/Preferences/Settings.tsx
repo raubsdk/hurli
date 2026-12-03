@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useService, useSignal } from "@artisansdk/architect/react";
 import { invoke } from "@tauri-apps/api/core";
+import { useWorkbench } from "@artisansdk/workbench/react";
 import { Appearance, type Theme } from "./Appearance";
 import { EditorSettings, fontSizes, type FontSize } from "./EditorSettings";
 import { Select } from "../../components/ui/select";
@@ -15,7 +16,8 @@ export function Settings() {
   const appearance = useService(Appearance);
   const { theme, notice } = useSignal(appearance.state);
   const editor = useService(EditorSettings);
-  const { fontSize, wrap, autosave, history, notice: editorNotice } = useSignal(editor.state);
+  const { fontSize, wrap, autosave, history, checkUpdates, notice: editorNotice } = useSignal(editor.state);
+  const workbench = useWorkbench();
   const [cleared, setCleared] = useState<string | null>(null);
   const clearHistory = () => invoke("clear_history").then(() => setCleared("Response history cleared."), (error) => setCleared(String(error)));
 
@@ -62,6 +64,14 @@ export function Settings() {
         </label>
         <button type="button" className="request-button mt-4" onClick={() => void clearHistory()}>Clear response history</button>
         {cleared && <p role="status" className="mt-4 text-sm text-muted">{cleared}</p>}
+      </fieldset>
+      <fieldset className="mt-8 max-w-lg border-t border-border pt-6">
+        <legend className="px-1 text-sm font-semibold">Updates</legend>
+        <label className="flex items-center gap-2 text-sm" data-tooltip="Asks GitHub for the latest release when Hurli starts">
+          <input type="checkbox" checked={checkUpdates} onChange={(event) => editor.set({ checkUpdates: event.target.checked })} />
+          Check for updates when Hurli starts
+        </label>
+        <button type="button" className="request-button mt-4" onClick={() => workbench.runCommand("updates.check")}>Check now</button>
       </fieldset>
     </main>
   );

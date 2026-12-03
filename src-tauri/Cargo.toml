@@ -1,6 +1,6 @@
 [package]
 name = "hurli"
-version = "0.3.0"
+version = "0.3.1"
 description = "A local-first desktop HTTP client powered by Hurl"
 authors = ["Joseph Raub <joseph@raubstudios.com>"]
 license = "MIT"
@@ -45,6 +45,8 @@ panic = "abort"
 strip = true
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-process = "2.4.0"
+tauri-plugin-updater = "2.14.1"
 tauri-plugin-window-state = "2"
 
 [dev-dependencies]

@@ -11,6 +11,18 @@ pub mod window_geometry;
 
 use tauri::Manager;
 
+/// Whether this copy can install updates itself: macOS and Windows, and on Linux only the AppImage (a .deb or .rpm
+/// install is the package manager's to update).
+fn updatable() -> bool {
+    cfg!(not(target_os = "linux")) || std::env::var_os("APPIMAGE").is_some()
+}
+
+/// The UI asks before offering to install an update; elsewhere it points to the download page instead.
+#[tauri::command]
+fn can_update() -> bool {
+    cfg!(desktop) && updatable()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -23,7 +35,8 @@ pub fn run() {
         let plugin = plugin.with_state_flags(tauri_plugin_window_state::StateFlags::all()
             - tauri_plugin_window_state::StateFlags::POSITION
             - tauri_plugin_window_state::StateFlags::SIZE);
-        builder.plugin(plugin.build())
+        // The updater (see can_update) reads latest.json from the latest GitHub release; process relaunches after it.
+        builder.plugin(plugin.build()).plugin(tauri_plugin_process::init())
     };
 
     builder
@@ -53,11 +66,16 @@ pub fn run() {
         .setup(|_app| {
             #[cfg(target_os = "macos")]
             window_geometry::install(_app.handle())?;
+            #[cfg(desktop)]
+            if updatable() {
+                _app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             // Run folders a crash left behind (see execution::sweep_stale), off the startup path.
             std::thread::spawn(|| execution::sweep_stale(&std::env::temp_dir(), execution::RUN_FOLDERS, std::time::Duration::from_secs(24 * 3600)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            can_update,
             execution::run_hurl,
             execution::cancel_run,
             execution::check_hurl,
@@ -92,9 +110,12 @@ pub fn run() {
             {
                 runs.clear();
             }
-            if let tauri::RunEvent::ExitRequested { api, .. } = event {
-                // Route OS/menu Quit through the same unsaved-document prompt as Close.
-                if let Some(window) = app.get_webview_window("main") {
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                // Route OS/menu Quit through the same unsaved-document prompt as Close. A restart to finish an update
+                // asked about unsaved edits before installing, so it only stops the runs.
+                if code != Some(tauri::RESTART_EXIT_CODE)
+                    && let Some(window) = app.get_webview_window("main")
+                {
                     api.prevent_exit();
                     let _ = window.close();
                 } else {

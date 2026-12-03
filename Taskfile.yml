@@ -84,37 +84,61 @@ tasks:
     desc: Build a preview build of the application.
     cmd: echo 'Not Implemented' # bun tauri build
 
+  version:major:
+    desc: Bump the major version (1.2.3 → 2.0.0) in package.json, tauri.conf.json, Cargo.toml and Cargo.lock.
+    cmd: bun scripts/version.ts major
+
+  version:minor:
+    desc: Bump the minor version (1.2.3 → 1.3.0) in package.json, tauri.conf.json, Cargo.toml and Cargo.lock.
+    cmd: bun scripts/version.ts minor
+
+  version:patch:
+    desc: Bump the patch version (1.2.3 → 1.2.4) in package.json, tauri.conf.json, Cargo.toml and Cargo.lock.
+    cmd: bun scripts/version.ts patch
+
   notices:
     desc: Regenerate src-tauri/licenses/THIRD-PARTY-NOTICES.txt from the Rust crates and JavaScript packages.
     cmd: bun scripts/notices.ts
 
   build:release:
     desc: Build a release of the application. Pass tauri build args after --, e.g. -- --target universal-apple-darwin
+    preconditions:
+      - sh: test -f "$TAURI_SIGNING_PRIVATE_KEY_PATH"
+        msg: Set TAURI_SIGNING_PRIVATE_KEY_PATH in .env to the updater signing key's file (see .env.example).
     cmds:
       - task: notices
-      - bun tauri build {{.CLI_ARGS}}
+      - TAURI_SIGNING_PRIVATE_KEY="$(cat "$TAURI_SIGNING_PRIVATE_KEY_PATH")" bun tauri build {{.CLI_ARGS}}
       - cmd: bash scripts/notarize-dmg.sh
         platforms: [darwin]
 
   build:mac:
     desc: Build, sign and notarize the universal macOS DMG.
     platforms: [darwin]
+    preconditions:
+      - sh: test -f "$TAURI_SIGNING_PRIVATE_KEY_PATH"
+        msg: Set TAURI_SIGNING_PRIVATE_KEY_PATH in .env to the updater signing key's file (see .env.example).
     cmds:
       - task: notices
       - bash scripts/sidecars.sh universal-apple-darwin
-      - bun tauri build --target universal-apple-darwin
+      - TAURI_SIGNING_PRIVATE_KEY="$(cat "$TAURI_SIGNING_PRIVATE_KEY_PATH")" bun tauri build --target universal-apple-darwin
       - bash scripts/notarize-dmg.sh
 
   build:windows:
     desc: Cross-compile the Windows NSIS installer with cargo-xwin (needs llvm and makensis).
+    preconditions:
+      - sh: test -f "$TAURI_SIGNING_PRIVATE_KEY_PATH"
+        msg: Set TAURI_SIGNING_PRIVATE_KEY_PATH in .env to the updater signing key's file (see .env.example).
     cmds:
       - task: notices
       - bash scripts/sidecars.sh x86_64-pc-windows-msvc
       # ponytail: unsigned (as before); add Windows code signing when SmartScreen warnings matter.
-      - PATH="/opt/homebrew/opt/llvm/bin:$PATH" bun tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
+      - TAURI_SIGNING_PRIVATE_KEY="$(cat "$TAURI_SIGNING_PRIVATE_KEY_PATH")" PATH="/opt/homebrew/opt/llvm/bin:$PATH" bun tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
 
   build:linux:
     desc: Build the x86_64 and arm64 Linux deb, rpm and AppImage in Docker.
+    preconditions:
+      - sh: test -f "$TAURI_SIGNING_PRIVATE_KEY_PATH"
+        msg: Set TAURI_SIGNING_PRIVATE_KEY_PATH in .env to the updater signing key's file (see .env.example).
     cmds:
       - task: notices
       - task: linux
@@ -131,12 +155,13 @@ tasks:
       # The target volume outlives builds, so clear its bundle folder or older versions' packages get uploaded too.
       - >-
         docker run --rm --platform linux/{{.ARCH}} -v "$PWD:/src"
+        -e TAURI_SIGNING_PRIVATE_KEY="$(cat "$TAURI_SIGNING_PRIVATE_KEY_PATH")" -e TAURI_SIGNING_PRIVATE_KEY_PASSWORD
         -v hurli-linux-{{.ARCH}}-node_modules:/src/node_modules
         -v hurli-linux-{{.ARCH}}-target:/src/src-tauri/target
         -v hurli-linux-cargo:/root/.cargo/registry
         -v "$PWD/src-tauri/target/linux-bundle/{{.ARCH}}:/out"
         hurli-linux-{{.ARCH}} bash -c 'rm -rf src-tauri/target/release/bundle && bun install --frozen-lockfile && bun tauri build --bundles deb,rpm,appimage
-        && rm -rf /out/* && cp src-tauri/target/release/bundle/{deb/*.deb,rpm/*.rpm,appimage/*.AppImage} /out/'
+        && rm -rf /out/* && cp src-tauri/target/release/bundle/{deb/*.deb,rpm/*.rpm,appimage/*.AppImage,appimage/*.AppImage.sig} /out/'
 
   build:all:
     desc: Build every platform locally.
@@ -159,8 +184,12 @@ tasks:
         gh release view {{.TAG}} --repo {{.REPO}} >/dev/null 2>&1 ||
         gh release create {{.TAG}} --repo {{.REPO}} --draft --title "Hurli {{.TAG}}" --target "$(git rev-parse HEAD)"
         $(test -f docs/release-notes/{{.TAG}}.md && echo --notes-file docs/release-notes/{{.TAG}}.md) --generate-notes
+      # The updater's manifest: every platform's update file with its signature (scripts/latest-json.ts).
+      - bun scripts/latest-json.ts {{.REPO}}
       - >-
         gh release upload {{.TAG}} --repo {{.REPO}} --clobber
         src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+        src-tauri/target/universal-apple-darwin/release/bundle/macos/Hurli.app.tar.gz
         src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
-        src-tauri/target/linux-bundle/*/*
+        src-tauri/target/linux-bundle/*/*.deb src-tauri/target/linux-bundle/*/*.rpm src-tauri/target/linux-bundle/*/*.AppImage
+        src-tauri/target/latest.json
