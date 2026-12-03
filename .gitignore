@@ -38,3 +38,11 @@ examples/samples/large-folder
 
 # Hurl's integration tests, fetched by `task test:corpus`
 .cache
+
+# Playwright (task test:ui)
+test-results
+playwright-report
+
+# Coverage (task test:coverage, task test:ui:coverage)
+.nyc_output
+coverage

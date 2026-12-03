@@ -17,9 +17,21 @@ test("rendered HTML gets a policy first, loses navigation, and keeps its doctype
   expect(policy.getAttribute("content")).toStartWith("default-src 'none';");
   expect(base.tagName).toBe("BASE");
   expect(base.getAttribute("target")).toBe("_blank");
-  expect(document.querySelectorAll("[target]").length).toBe(1); // only Hurli's <base>
+  // Only Hurli's <base>, and the http(s) link now pointing at the frame's own blank page (a relative one needs the request's URL).
+  expect(Array.from(document.querySelectorAll("[target]"), (element) => element.getAttribute("target"))).toEqual(["_blank", "_self"]);
+  expect(document.querySelector("a")?.getAttribute("href")).toBe("about:blank#hurli-open=https%3A%2F%2Fexample.com%2F");
+  expect(document.querySelectorAll("a")[1].getAttribute("href")).toBe("/x");
   expect(Array.from(document.querySelectorAll("meta[http-equiv]"), (meta) => meta.getAttribute("http-equiv"))).toEqual(["Content-Security-Policy"]);
   expect(document.querySelector("img")?.getAttribute("src")).toBe("https://example.com/pixel.gif"); // kept; the policy stops the load
+});
+
+test("links point the frame at an address Hurli opens; #fragments scroll in place", () => {
+  const document = parse(inertHtml(`<head><base href="/static/"></head><a href="app.css">a</a><a href="#end">e</a><a href="mailto:a@example.com">m</a>`, "https://api.example.com/v1/users"));
+  const [resolved, fragment, mail] = Array.from(document.querySelectorAll("a"), (link) => [link.getAttribute("href"), link.getAttribute("target")]);
+  expect(resolved).toEqual([`about:blank#hurli-open=${encodeURIComponent("https://api.example.com/static/app.css")}`, "_self"]);
+  expect(fragment).toEqual(["about:srcdoc#end", "_self"]); // a bare #end would resolve against Hurli's own address
+  expect(mail).toEqual(["mailto:a@example.com", null]); // left to the refused popup
+  expect(document.querySelector("base[href]")).toBeNull();
 });
 
 test("a fragment without a doctype stays without one", () => {

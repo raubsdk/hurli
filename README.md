@@ -49,6 +49,8 @@ task init        # install JS dependencies
 task sidecars    # download the pinned Hurl engine and grammar for this machine
 task dev:desktop # run the app with hot reload
 task test        # run the Bun and Rust test suites
+task test:ui     # drive the UI in WebKit (Playwright), with Tauri's native side stood in for
+task test:ui:coverage  # the same, instrumented; report in coverage/ui/index.html
 ```
 
 `task` with no arguments lists every task.
@@ -60,7 +62,7 @@ task test        # run the Bun and Rust test suites
 | `src/` | React + TypeScript frontend (CodeMirror editor, tree-sitter Hurl parsing) |
 | `src-tauri/` | Rust backend: filesystem access, environments, running Hurl |
 | `scripts/` | Sidecar download, notarization, Linux build image |
-| `tests/` | Frontend tests (`bun test`) |
+| `tests/` | Frontend tests (`bun test`); `tests/ui/` UI tests (`task test:ui`) |
 | `docs/` | The hurli.dev website (`task site:dev`; the user guide is Markdown in `docs/site/content/docs`), plus the specification and sprint notes |
 
 ## Releasing

@@ -88,25 +88,22 @@ class HtmlRenderer extends ResponseRenderer {
   }
 
   render(source: string, url?: string) {
-    // No scripts, forms or popups. allow-same-origin only lets Hurli listen for link clicks in the frame; with scripts
-    // blocked the page itself can't use it. inertHtml stops the network loads and in-frame navigation the sandbox allows.
-    return <iframe title="Rendered HTML response" sandbox="allow-same-origin" srcDoc={inertHtml(source)} className="response-html" onLoad={(event) => openLinksInBrowser(event.currentTarget, url)} />;
+    // No scripts, forms or popups. allow-same-origin only lets Hurli read where a clicked link took the frame (see
+    // inertHtml); with scripts blocked the page itself can't use it. inertHtml also stops the network loads.
+    return <iframe title="Rendered HTML response" sandbox="allow-same-origin" srcDoc={inertHtml(source, url)} className="response-html" onLoad={(event) => openClickedLink(event.currentTarget)} />;
   }
 }
 
-/** A click on a link in rendered HTML opens it in the default browser instead of the refused popup; a link to a
- *  #fragment of the page itself scrolls there. */
-function openLinksInBrowser(frame: HTMLIFrameElement, page?: string) {
-  const document = frame.contentDocument;
-  document?.addEventListener("click", (event) => {
-    const link = (event.target as Element | null)?.closest?.("a[href], area[href]");
-    if (!link) return;
-    event.preventDefault();
-    const href = link.getAttribute("href")!.trim();
-    if (href.startsWith("#")) return void (document.getElementById(href.slice(1)) ?? document.getElementsByName(href.slice(1))[0])?.scrollIntoView();
-    const url = externalLink(event.target, page);
-    if (url) void openUrl(url);
-  });
+/** Where inertHtml's links send the frame: a blank page whose fragment carries the address to open. */
+const OPEN = "about:blank#hurli-open=";
+
+/** The frame loaded a link inertHtml rewrote: open its address in the default browser and put the response back. */
+function openClickedLink(frame: HTMLIFrameElement) {
+  let href = "";
+  try { href = frame.contentWindow?.location.href ?? ""; } catch { return; }
+  if (!href.startsWith(OPEN)) return;
+  void openUrl(decodeURIComponent(href.slice(OPEN.length)));
+  frame.setAttribute("srcdoc", frame.getAttribute("srcdoc") ?? "");
 }
 
 /**
@@ -133,16 +130,33 @@ const RENDER_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src da
 /**
  * Prepares response HTML for the sandboxed frame. A sandbox still lets the page load images, styles and fonts from
  * anywhere (tracking pixels, your IP address) and navigate its own frame when a link is clicked. This puts a
- * Content-Security-Policy first in <head>, which the page can't loosen, and sends every link to a new window, which
- * the sandbox refuses because popups aren't allowed. Parsing with DOMParser is inert and matches how the frame
- * would parse the markup anyway; the doctype is kept so the page renders in the same mode.
+ * Content-Security-Policy first in <head>, which the page can't loosen, and sends links nowhere they could load.
+ * Parsing with DOMParser is inert and matches how the frame would parse the markup anyway; the doctype is kept so the
+ * page renders in the same mode.
+ *
+ * Links: WebKit runs no event listeners in a frame without allow-scripts, Hurli's own included, so a click can't be
+ * caught there. Instead each http(s) link (resolved like a browser would, against `page`, the request's URL; see
+ * externalLink) points at OPEN carrying its address, and loading that in the frame tells the parent to open it
+ * (openClickedLink). #fragment links become about:srcdoc#fragment, which scrolls in place. Anything else goes to a
+ * new window, which the sandbox refuses.
  */
-export function inertHtml(source: string): string {
+export function inertHtml(source: string, page?: string): string {
   const document = new DOMParser().parseFromString(source, "text/html");
   // An explicit target (_self, _parent, a frame name) would beat <base target>. Refresh redirects go too.
   // Both run before Hurli's own tags are added, so those survive.
   document.querySelectorAll("[target]").forEach((element) => element.removeAttribute("target"));
   document.querySelectorAll("meta[http-equiv]").forEach((meta) => { if (meta.getAttribute("http-equiv")?.toLowerCase() === "refresh") meta.remove(); });
+  document.querySelectorAll("a[href], area[href]").forEach((link) => {
+    const href = link.getAttribute("href")!.trim();
+    // A srcdoc page resolves URLs against Hurli's own address, so a bare "#end" would load Hurli into the frame.
+    const url = href.startsWith("#") ? null : externalLink(link, page);
+    const destination = href.startsWith("#") ? `about:srcdoc${href}` : url && OPEN + encodeURIComponent(url);
+    if (!destination) return;
+    link.setAttribute("href", destination);
+    link.setAttribute("target", "_self");
+  });
+  // The links are resolved now; a page's own <base href> would only send #fragment links elsewhere.
+  document.querySelectorAll("base[href]").forEach((element) => element.removeAttribute("href"));
   const policy = document.createElement("meta");
   policy.httpEquiv = "Content-Security-Policy";
   policy.content = RENDER_POLICY;

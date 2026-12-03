@@ -86,8 +86,8 @@ export function EntryCard({ document, entry, problem, onEditInRaw, isNew = false
   /** For the draft card: its method and URL aren't in the file yet, so the editor creates the request from them. */
   onDraftMethod?: (method: string) => void;
   onDraftUrl?: (url: string) => void;
-  /** Whether the card is expanded and which tab shows, kept by the list so a card that scrolls far away (and is
-   *  unmounted, see VisualRequestEditor) comes back as it was. */
+  /** Whether the card is expanded and which tab shows, kept by the document so a card that scrolls far away (and is
+   *  unmounted, see VisualRequestEditor) or a switch to Raw and back leaves it as it was. */
   view?: CardView;
 }) {
   const method = entry.method?.text ?? "";

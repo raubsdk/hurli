@@ -8,6 +8,7 @@ import { hurlHighlighting } from "./HurlHighlighting";
 import { envSyntax } from "./envLanguage";
 import { patch, type Intent } from "./patches";
 import type { EntryProjection } from "./projection";
+import type { CardView } from "./Visual/cardView";
 import { templateCompletion, variablesFor } from "./variables";
 
 export type VisualResult = "applied" | "unchanged" | "refused";
@@ -48,6 +49,10 @@ export class DocumentController {
 
   /** The chosen environment's variable names, for `{{` completion; Collections sets it. */
   public environmentVariables: () => string[] = () => [];
+
+  /** Each Visual card's tab, expansion and half-typed rows by request index. Kept here, not in the Visual editor, so
+   *  they survive switching to Raw and back. */
+  public readonly cardViews = new Map<number, CardView>();
 
   /** The file was read-only when opened. Editing and sending still work; saving is refused by Rust. */
   public readOnly = false;

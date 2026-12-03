@@ -22,10 +22,25 @@ tasks:
       - cd src-tauri && cargo test
 
   test:coverage:
-    desc: Run the application's test suite with code coverage reporting.
+    desc: Run the application's test suite with code coverage reporting (Bun in the terminal, the UI tests in coverage/ui).
     cmds:
-      - bun test
+      - bun test --coverage
+      - task: test:ui:coverage
       - cd src-tauri && cargo test
+
+  test:ui:
+    desc: Drive the app in WebKit with Tauri's native side stood in for (tests/ui/tauri.js). Installs the browser once.
+    cmds:
+      - bunx playwright install webkit
+      - bunx playwright test {{.CLI_ARGS}}
+
+  test:ui:coverage:
+    desc: Run the UI tests with the source instrumented, then report what they covered (coverage/ui/index.html).
+    cmds:
+      - rm -rf .nyc_output coverage/ui
+      - bunx playwright install webkit
+      - UI_COVERAGE=1 bunx playwright test {{.CLI_ARGS}}
+      - bunx nyc report --temp-dir .nyc_output --report-dir coverage/ui --reporter html --reporter text-summary
 
   test:corpus:
     desc: Edit every request in Hurl's own test files and check nothing else in them changes (downloads the files once).

@@ -6,7 +6,6 @@ import { Plus } from "lucide-react";
 import type { DocumentController } from "../DocumentController";
 import type { EntryProjection } from "../projection";
 import { EntryCard } from "./EntryCard";
-import type { CardView } from "./cardView";
 import { Execution, type Entries } from "../../Execution/Execution";
 import { runsByEntry } from "./runs";
 import { endTiming } from "../../Workbench/timing";
@@ -50,8 +49,8 @@ export function VisualRequestEditor({ document, onEditInRaw }: { document: Docum
       return keep === null || keep >= range.count || indexes.includes(keep) ? indexes : [...indexes, keep].sort((x, y) => x - y);
     },
   });
-  const views = useRef(new Map<number, CardView>());
-  const viewOf = (index: number) => views.current.get(index) ?? views.current.set(index, { expanded: true, tab: "headers", kept: {} }).get(index)!;
+  const views = document.cardViews;
+  const viewOf = (index: number) => views.get(index) ?? views.set(index, { expanded: true, tab: "headers", kept: {} }).get(index)!;
   const addRequest = () => {
     const before = projection?.entries?.length ?? 0;
     void document.applyVisual({ kind: "addEntry", method: "GET", url: "https://example.com" }).then((result) => { if (result === "applied") setAdded(before); });

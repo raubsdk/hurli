@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { DragDropProvider, useDroppable } from "@dnd-kit/react";
-import { Feedback, PointerActivationConstraints, PointerSensor } from "@dnd-kit/dom";
+import { Accessibility, Feedback, PointerActivationConstraints, PointerSensor } from "@dnd-kit/dom";
 import { pointerIntersection } from "@dnd-kit/collision";
 import { useService, useSignal } from "@artisansdk/architect/react";
 import { useWorkbench } from "@artisansdk/workbench/react";
@@ -218,7 +218,9 @@ export function Tree() {
     <DragDropProvider
       sensors={sensors}
       // The silhouette replaces dnd-kit's placeholder (hidden in CSS), so there is no slot to animate the drop back to.
-      plugins={(defaults) => [...defaults, Feedback.configure({ dropAnimation: null })]}
+      // Accessibility is left out: it makes each drag wrapper a focusable role="button" for keyboard dragging, which
+      // the pointer-only sensors don't do, so every file's button sat inside a second, unnamed one and an extra Tab stop.
+      plugins={(defaults) => [...defaults.filter((plugin) => plugin !== Accessibility), Feedback.configure({ dropAnimation: null })]}
       onDragStart={({ operation: { source } }) => {
         if (!source) return;
         const { entry, parent } = source.data as Dragged;

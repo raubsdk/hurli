@@ -1,7 +1,8 @@
 import { useState, type SetStateAction } from "react";
 import type { Key } from "react-aria-components";
 
-/** What a card shows, kept by VisualRequestEditor per card so it survives the card unmounting (see useKept). */
+/** What a card shows, kept per card in DocumentController.cardViews so it survives the card or the whole Visual editor
+ *  unmounting (see useKept). */
 export interface CardView { expanded: boolean; tab: Key; kept: Record<string, unknown> }
 
 /**
