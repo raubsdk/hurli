@@ -177,6 +177,10 @@ tasks:
         sh: echo "v$(jq -r .version src-tauri/tauri.conf.json)"
       # The repository the website's Downloads page reads releases from (NEXT_PUBLIC_RELEASE_REPOSITORY).
       REPO: raubsdk/hurli
+    preconditions:
+      # The release is tagged at HEAD, which GitHub must already have (otherwise creating it fails, as an HTTP 500).
+      - sh: git fetch -q origin && test -n "$(git branch -r --contains HEAD)"
+        msg: Push this commit first. The release is tagged at HEAD, and GitHub doesn't have it yet.
     cmds:
       - task: build:all
       # docs/release-notes/<tag>.md, when written, leads the notes; GitHub appends the changelog link.
