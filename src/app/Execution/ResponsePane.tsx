@@ -154,22 +154,24 @@ export function ResponsePane({ document, minimized = false, onToggleMinimized }:
             options={calls.map((item, index) => ({ value: String(index), label: `Request ${item.entry.index}${item.entry.calls.length > 1 ? `, call ${item.index + 1}` : ""} · ${item.response.status}` }))} />
         )}
         {view === "body" && formats.length > 0 && <Select aria-label="Body formatting" value={shown} onChange={setFormat} options={formats} />}
-        {response && <TabList aria-label="Response view" className="response-tabs ml-auto">
+        {/* Everything after this sits at the right edge. The Body tab's tools come before the tabs, so switching tabs never moves them. */}
+        <span aria-hidden="true" className="ml-auto" />
+        {view === "body" && response?.body && <BodyActions searchable={searchable} onFind={find} wrap={wrap} onWrap={setWrap} body={body}
+          onCopy={() => void copy()} encoding={response.decoded?.encoding ?? null} onSave={(decoded) => void save(decoded)} />}
+        {response && <TabList aria-label="Response view" className="response-tabs">
           <Tab id="body" className="response-tab">Body</Tab>
           <Tab id="headers" className="response-tab">Headers</Tab>
           <Tab id="timing" className="response-tab">Timing</Tab>
           <Tab id="tests" className="response-tab">Tests</Tab>
         </TabList>}
-        {history && !document.untitled && <HistoryMenu path={document.path} disabled={running} className={response ? "" : "ml-auto"}
+        {history && !document.untitled && <HistoryMenu path={document.path} disabled={running}
           onOpen={(id) => void execution.openHistory(document.path, id).catch((error) => workbench.toast(String(error), { variant: "negative" }))}
           onError={(error) => workbench.toast(error, { variant: "negative" })} />}
-        {view === "body" && response?.body && <BodyActions searchable={searchable} onFind={find} wrap={wrap} onWrap={setWrap} body={body}
-          onCopy={() => void copy()} encoding={response.decoded?.encoding ?? null} onSave={(decoded) => void save(decoded)} />}
-        {!expanded && onToggleMinimized && <button type="button" className={`collection-action ${response || (history && !document.untitled) ? "" : "ml-auto"}`} aria-pressed={minimized}
+        {!expanded && onToggleMinimized && <button type="button" className="collection-action" aria-pressed={minimized}
           aria-label={minimized ? "Restore response panel" : "Minimize response panel"} data-tooltip={minimized ? "Restore" : "Minimize"} onClick={onToggleMinimized}>
           {minimized ? <ChevronUp size={14} aria-hidden="true" /> : <Minus size={14} aria-hidden="true" />}
         </button>}
-        <button type="button" className={`collection-action ${!response && !(history && !document.untitled) && (expanded || !onToggleMinimized) ? "ml-auto" : ""}`} aria-pressed={expanded} aria-label={expanded ? "Restore response panel" : "Expand response panel"} data-tooltip={expanded ? "Restore (Esc)" : "Expand"} onClick={() => toggle(!expanded)}>
+        <button type="button" className="collection-action" aria-pressed={expanded} aria-label={expanded ? "Restore response panel" : "Expand response panel"} data-tooltip={expanded ? "Restore (Esc)" : "Expand"} onClick={() => toggle(!expanded)}>
           {expanded ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
         </button>
       </header>
@@ -218,7 +220,7 @@ export function ResponsePane({ document, minimized = false, onToggleMinimized }:
 }
 
 /** The file's response history (Settings › Keep response history): its saved runs, newest first, each opening in the pane. */
-function HistoryMenu({ path, disabled, className, onOpen, onError }: { path: string; disabled: boolean; className: string; onOpen: (id: string) => void; onError: (error: string) => void }) {
+function HistoryMenu({ path, disabled, onOpen, onError }: { path: string; disabled: boolean; onOpen: (id: string) => void; onError: (error: string) => void }) {
   const execution = useService(Execution);
   const [runs, setRuns] = useState<SavedRun[] | null>(null);
   return (
@@ -227,7 +229,7 @@ function HistoryMenu({ path, disabled, className, onOpen, onError }: { path: str
       setRuns(null);
       execution.listHistory(path).then(setRuns, (error) => { setRuns([]); onError(String(error)); });
     }}>
-      <AriaButton className={`collection-action ${className}`} aria-label="Response history" data-tooltip="Earlier responses" isDisabled={disabled}>
+      <AriaButton className="collection-action" aria-label="Response history" data-tooltip="Earlier responses" isDisabled={disabled}>
         <History size={14} aria-hidden="true" />
       </AriaButton>
       <Popover placement="bottom end" offset={2} className="file-context-popover">

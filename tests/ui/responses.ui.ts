@@ -109,3 +109,19 @@ test("a PDF previews its pages (a replaced load's abort doesn't win over the one
   await expect(page.getByRole("img", { name: "Page 1 of 1" })).toBeVisible();
   await expect(page.getByText("can't be shown")).toHaveCount(0);
 });
+
+test("switching response tabs doesn't move them: the Body tab's tools sit to their left", async ({ page }) => {
+  const json = '{"a":1}';
+  await open(page, { results: { run_hurl: run("https://example.com/", { headers: { "Content-Type": "application/json" }, size: json.length }) }, bodies: { "store/a": json } });
+  await send(page);
+  const tabs = page.getByRole("tablist", { name: "Response view" });
+  const at = async () => (await tabs.boundingBox())!.x;
+  const onBody = await at();
+  await expect(page.getByRole("button", { name: "Find in response" })).toBeVisible();
+  for (const name of ["Headers", "Timing", "Tests", "Body"]) {
+    await page.getByRole("tab", { name }).click();
+    expect(await at()).toBe(onBody);
+  }
+  const find = (await page.getByRole("button", { name: "Find in response" }).boundingBox())!;
+  expect(find.x + find.width).toBeLessThanOrEqual(onBody);
+});
