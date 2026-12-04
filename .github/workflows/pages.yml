@@ -28,6 +28,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # A release-triggered build can start before GitHub's API lists the release as the latest, which bakes the
+      # previous version into the Downloads page. Wait until it does (pre-releases never become the latest).
+      - if: github.event_name == 'release' && !github.event.release.prerelease
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          for attempt in $(seq 1 30); do
+            [ "$(gh api repos/${{ github.repository }}/releases/latest --jq .tag_name)" = "$TAG" ] && exit 0
+            sleep 10
+          done
+          echo "GitHub still doesn't list $TAG as the latest release." && exit 1
       - run: bun install --frozen-lockfile
       - run: node --test
       - run: bun run build

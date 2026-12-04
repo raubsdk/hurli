@@ -11,17 +11,20 @@ export default function Releases({ initial }) {
   const [state, setState] = useState(initial ? { status: "ready", release: initial, error: "" } : { status: "loading", release: null, error: "" });
 
   useEffect(() => {
-    if (initial) return;
+    // The page arrives with the release its build found. Check again quietly: a build can run before GitHub lists a
+    // release published seconds earlier as the latest, and a stale page would otherwise stay stale until the next build.
+    // Without a build-time release, or after Try again, show loading and errors.
+    const quiet = !!initial && attempt === 0;
     const controller = new AbortController();
     async function load() {
-      setState({ status: "loading", release: null, error: "" });
+      if (!quiet) setState({ status: "loading", release: null, error: "" });
       try {
         // ponytail: /latest skips pre-releases and drafts; older releases live behind the GitHub link
         const response = await fetch(`${githubApiReleasesUrl}/latest`, {
           headers: { Accept: "application/vnd.github+json" },
           signal: controller.signal,
         });
-        if (response.status === 404) return setState({ status: "ready", release: null, error: "" });
+        if (response.status === 404) return quiet || setState({ status: "ready", release: null, error: "" });
         if (!response.ok) {
           throw new Error(response.status === 403 || response.status === 429
             ? "GitHub is limiting requests right now. Try again later or download from GitHub directly."
@@ -33,7 +36,7 @@ export default function Releases({ initial }) {
         }
         if (!controller.signal.aborted) setState({ status: "ready", release, error: "" });
       } catch (error) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || quiet) return;
         setState({ status: "error", release: null, error: error instanceof TypeError
           ? "Couldn’t reach GitHub. Check your connection or use the GitHub link below."
           : error.message });
