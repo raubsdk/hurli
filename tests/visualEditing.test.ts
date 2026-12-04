@@ -6,6 +6,7 @@ import { completeTemplate, variablesFor } from "../src/app/Editor/variables";
 import { composedUrl, hurlFilename, unfinishedTemplate, type AssertEdit, type Intent } from "../src/app/Editor/patches";
 import { assertText, FILTERS, PREDICATES, QUERIES } from "../src/app/Editor/asserts";
 import { authOf, hasLiteralCredentials, type AuthType } from "../src/app/Editor/auth";
+import { prettifyBody } from "../src/app/Editor/bodyFormatting";
 
 mock.module("@tauri-apps/api/core", () => ({ invoke: async () => {} }));
 mock.module("@tauri-apps/plugin-fs", () => ({ readFile: async () => new Uint8Array() }));
@@ -23,6 +24,17 @@ async function edit(source: string, intent: Intent) {
 }
 
 const request = "# comment\nGET https://example.com/api/{{id}}?a=1&b=two\nAccept: application/json\nX-Dup: one\nX-Dup: two  # trailing\n[Query]\nq: café 🚀\npage: {{page}}\n[Options]\ninsecure: true\nHTTP 200\n[Asserts]\nstatus == 200\n";
+
+test("prettifying a request body preserves the surrounding request and can be undone", async () => {
+  const body = '{"id":{{id}},"name":"test"}';
+  const source = `POST http://a\nContent-Type: application/json\n${body}\nHTTP 200\n`;
+  const formatted = await prettifyBody(body, "json");
+  const result = await edit(source, { kind: "body", entry: 0, value: formatted, lang: "json" });
+  expect(result.changed).toBe(true);
+  expect(result.after).toBe(source.replace(body, formatted));
+  undo(asEditor(result.document));
+  expect(result.document.snapshot()).toBe(source);
+});
 
 describe("projection", () => {
   test("reads method, URL, rows and inline params with exact spans", async () => {

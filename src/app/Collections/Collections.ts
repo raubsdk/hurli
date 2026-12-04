@@ -222,6 +222,16 @@ export class Collections {
     return true;
   }
 
+  /** Close the current tabs in order, stopping when the user keeps one open. */
+  public async closeTabs(except?: DocumentController): Promise<boolean> {
+    const tabs = [...this.state.get().tabs];
+    if (except) this.activate(except);
+    for (const tab of tabs) {
+      if (tab !== except && !await this.close(tab)) return false;
+    }
+    return true;
+  }
+
   /** The chosen environment's variable names, for `{{` completion. Environments keeps it current. */
   public readonly variables = new Signal<string[]>([]);
 

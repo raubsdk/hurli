@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Menu, MenuItem, Popover } from "react-aria-components";
 import { DragDropProvider } from "@dnd-kit/react";
 import { isSortable, useSortable } from "@dnd-kit/react/sortable";
 import { PointerActivationConstraints, PointerSensor } from "@dnd-kit/dom";
@@ -33,6 +34,8 @@ export function Tabs() {
   const { tabs, document } = useSignal(collections.state);
   const list = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [menu, setMenu] = useState<{ document: DocumentController; x: number; y: number } | null>(null);
 
   const focusSelected = () => requestAnimationFrame(() => list.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus());
 
@@ -67,7 +70,8 @@ export function Tabs() {
         event.preventDefault();
         select(next);
       }}>
-        {tabs.map((tab, index) => <Tab key={tab.path} document={tab} index={index} selected={tab === document} />)}
+        {tabs.map((tab, index) => <Tab key={tab.path} document={tab} index={index} selected={tab === document}
+          onMenu={(x, y) => setMenu({ document: tab, x, y })} />)}
       </div></DragDropProvider>}
       {/* Right after the last tab, outside the tablist so arrow keys still move only between tabs. */}
       <button type="button" className="tab-action tab-new" aria-label="New request" aria-keyshortcuts="Meta+N Control+N" data-tooltip={`New request (${isMac ? "⌘N" : "Ctrl+N"})`} onClick={() => collections.newRequest()}>
@@ -79,11 +83,25 @@ export function Tabs() {
           <kbd>{commandKey}</kbd>
         </button>
       </div>
+      <span ref={anchor} aria-hidden="true" style={{ position: "fixed", left: menu?.x ?? 0, top: menu?.y ?? 0, width: 1, height: 1, pointerEvents: "none" }} />
+      <Popover triggerRef={anchor} isOpen={menu !== null} onOpenChange={(open) => { if (!open) setMenu(null); }} placement="bottom start" offset={2} className="file-context-popover">
+        <Menu aria-label={`Tab actions for ${menu?.document.name ?? "file"}`} autoFocus="first" className="file-context-menu" onAction={(key) => {
+          if (!menu) return;
+          const tab = menu.document;
+          setMenu(null);
+          const closing = key === "close" ? collections.close(tab) : collections.closeTabs(key === "others" ? tab : undefined);
+          void closing.catch((error) => workbench.toast(String(error), { variant: "negative" })).finally(focusSelected);
+        }}>
+          <MenuItem id="close" className="file-context-item">Close</MenuItem>
+          <MenuItem id="all" className="file-context-item">Close All</MenuItem>
+          <MenuItem id="others" isDisabled={tabs.length < 2} className="file-context-item">Close Others</MenuItem>
+        </Menu>
+      </Popover>
     </div>
   );
 }
 
-function Tab({ document, index, selected }: { document: DocumentController; index: number; selected: boolean }) {
+function Tab({ document, index, selected, onMenu }: { document: DocumentController; index: number; selected: boolean; onMenu: (x: number, y: number) => void }) {
   const collections = useService(Collections);
   const { ref, isDragging } = useSortable({ id: document.path, index });
   const { dirty } = useSignal(document.changes);
@@ -91,7 +109,17 @@ function Tab({ document, index, selected }: { document: DocumentController; inde
   const running = !!useSignal(useService(Execution).state).running[document.path];
   const close = () => void collections.close(document);
   return (
-    <div ref={ref} className="request-tab" data-selected={selected || undefined} data-dirty={dirty || undefined} data-dragging={isDragging || undefined}>
+    <div ref={ref} className="request-tab" data-selected={selected || undefined} data-dirty={dirty || undefined} data-dragging={isDragging || undefined}
+      onContextMenu={(event) => {
+        event.preventDefault(); event.stopPropagation();
+        event.currentTarget.querySelector<HTMLButtonElement>('[role="tab"]')?.focus();
+        onMenu(event.clientX, event.clientY);
+      }} onKeyDown={(event) => {
+        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+        event.preventDefault(); event.stopPropagation();
+        const bounds = event.currentTarget.getBoundingClientRect();
+        onMenu(bounds.left, bounds.bottom);
+      }}>
       <button
         type="button"
         role="tab"

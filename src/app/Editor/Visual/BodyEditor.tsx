@@ -7,6 +7,8 @@ import { json } from "@codemirror/lang-json";
 import { basicSetup } from "codemirror";
 import { classHighlighter } from "@lezer/highlight";
 import { Select } from "../../../components/ui/select";
+import { Button } from "../../../components/ui/button";
+import { prettifyBody } from "../bodyFormatting";
 import { searchPanel, type DocumentController } from "../DocumentController";
 import { unfinishedTemplate } from "../patches";
 import { templateCompletion } from "../variables";
@@ -53,6 +55,9 @@ export function BodyEditor({ document, entry, onEditInRaw, view }: { document: D
   const type = body || form ? shown : chosen;
   const value = body?.content.text ?? "";
   const [unfinished, setUnfinished] = useState<string | null>(null);
+  const editorRef = useRef<EditorView | null>(null);
+  const [formatting, setFormatting] = useState(false);
+  const [formatError, setFormatError] = useState<string | null>(null);
 
   if (body?.kind === "other") {
     return (
@@ -63,11 +68,28 @@ export function BodyEditor({ document, entry, onEditInRaw, view }: { document: D
     );
   }
   const write = (next: string) => {
+    setFormatError(null);
     if (unfinishedTemplate(next)) return setUnfinished("Unfinished {{template}}, not saved yet");
     if (body?.kind === "json" && !isJson(next)) return setUnfinished("Unfinished JSON, not saved yet");
     if (type === "graphql" && unfinishedVariables(next)) return setUnfinished("Unfinished GraphQL variables, not saved yet");
     setUnfinished(null);
     void document.applyVisual({ kind: "body", entry: entry.index, value: next, lang: FENCE[type] ?? "" });
+  };
+  const prettify = async () => {
+    const editor = editorRef.current;
+    if (!editor || disabled || (type !== "json" && type !== "graphql" && type !== "text")) return;
+    const original = editor.state.doc;
+    setFormatting(true);
+    setFormatError(null);
+    try {
+      const next = await prettifyBody(original.toString(), type);
+      if (editorRef.current !== editor || editor.state.doc !== original) return;
+      if (next !== original.toString()) editor.dispatch({ changes: { from: 0, to: original.length, insert: next }, userEvent: "input.format" });
+    } catch {
+      if (editorRef.current === editor && editor.state.doc === original) setFormatError(`Could not prettify ${type === "graphql" ? "GraphQL" : "JSON"}. Check the body syntax.`);
+    } finally {
+      setFormatting(false);
+    }
   };
   // A form and a text body don't mix: with one present, switching to the other goes through None.
   const options = [
@@ -81,16 +103,19 @@ export function BodyEditor({ document, entry, onEditInRaw, view }: { document: D
       <div className="flex items-center gap-2">
         <Select aria-label={`Request ${entry.index + 1} body type`} value={type} isDisabled={disabled} options={options as { value: BodyType; label: string }[]}
           onChange={(next) => {
+            setFormatError(null);
             if (next === section) return;
             if (body || form) void document.applyVisual({ kind: "bodyType", entry: entry.index, type: next as "none" | "json" | "graphql" | "text" });
             else setChosen(next);
           }} />
+        {(type === "json" || type === "graphql" || type === "text") && <Button style={{ width: "fit-content", flexShrink: 0 }} aria-label={`Prettify request ${entry.index + 1} body`} isDisabled={disabled || formatting} onPress={() => void prettify()}>{formatting ? "Prettifying…" : "Prettify"}</Button>}
         {unfinished && <span role="status" className="text-xs text-muted">{unfinished}</span>}
       </div>
+      {formatError && <p role="alert" className="text-xs text-muted">{formatError}</p>}
       {type === "form" && <RowsEditor view={view} document={document} entry={entry} list="form" />}
       {type === "multipart" && <RowsEditor view={view} document={document} entry={entry} list="multipart" />}
       {(type === "json" || type === "graphql" || type === "text") && (
-        <CodeField key={`${type}-${disabled}`} label={`Request ${entry.index + 1} body`} value={value} json={type === "json"} disabled={disabled}
+        <CodeField key={`${type}-${disabled}`} editorRef={editorRef} label={`Request ${entry.index + 1} body`} value={value} json={type === "json"} disabled={disabled}
           placeholder={type === "json" ? '{\n  "name": "{{name}}"\n}' : type === "graphql" ? 'query {\n  user(id: "{{id}}") { name }\n}' : "Request body"} onChange={write} onSynced={() => setUnfinished(null)}
           onHistory={(direction) => document.history(direction)} />
       )}
@@ -109,7 +134,8 @@ const templateHighlighting = ViewPlugin.fromClass(class {
 /**
  * CodeMirror body field, set up like the raw editor (basicSetup, same palette, same wrap setting). Cmd/Ctrl+Z skips the field's own history and undoes the document, as everywhere in Visual, and the new value comes back here as a minimal change so the cursor stays put.
  */
-function CodeField({ label, value, json: isJsonBody, disabled, placeholder: hint, onChange, onSynced, onHistory }: {
+function CodeField({ editorRef, label, value, json: isJsonBody, disabled, placeholder: hint, onChange, onSynced, onHistory }: {
+  editorRef: { current: EditorView | null };
   label: string; value: string; json: boolean; disabled: boolean; placeholder: string; onChange: (text: string) => void; onSynced: () => void; onHistory: (direction: "undo" | "redo") => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -152,7 +178,8 @@ function CodeField({ label, value, json: isJsonBody, disabled, placeholder: hint
       }),
     });
     view.current = editor;
-    return () => { editor.destroy(); view.current = null; };
+    editorRef.current = editor;
+    return () => { editor.destroy(); view.current = null; editorRef.current = null; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- remounted by key when the type or disabled state changes
 
   // The document changed (undo, Raw, another field): write it in as the smallest edit.
